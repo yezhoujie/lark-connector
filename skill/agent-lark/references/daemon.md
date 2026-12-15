@@ -235,7 +235,8 @@ When it cannot be delivered, the human gets an orange **`⚠️ [<dir>] Not deli
 | why | wording on the card (`en`) |
 |---|---|
 | no pane on record and none found | `No herdr pane is recorded for this project, so there is nowhere to deliver the message.` |
-| herdr answered `agent_blocked` (your session sits on a prompt only a human can answer) | `The agent in the terminal is stuck on a prompt only you can answer and cannot take new input. Deal with it when you are back at the computer.` (when no `🔔` record is open, e.g. an agent other than Claude Code / Kimi CLI; with a record open see the receipts under "Answering by number") |
+| herdr answered `agent_blocked` (your session sits on a prompt only a human can answer), or an `agy` pane shows a dialog herdr reported as idle or done (nothing is typed into it, no `Get`) | `The agent in the terminal is stuck on a prompt only you can answer and cannot take new input. Deal with it when you are back at the computer.` (when no `🔔` record is open, e.g. an agent other than Claude Code / Kimi CLI / Antigravity CLI; with a record open see the receipts under "Answering by number") |
+| the screen of an `agy` pane herdr calls idle or done could not be read, so it could not be checked for a dialog (`screen_unreadable` in the log) | `The terminal screen could not be read to check whether the agent is stuck on a prompt, so this message was not sent. Send it again in a moment.` (no `Get`) |
 | herdr answered `agent_not_found` / `pane_not_found` | `The recorded herdr pane is gone. Run lark-connector away on (or any lark-connector command) inside the project to record the pane again.` |
 | `herdr` is not installed or not running | `This machine has no herdr, or herdr is not running; messages from the phone have nowhere to go.` |
 | any other herdr error | `herdr refused the injection: <code> <message>` |
@@ -250,6 +251,7 @@ will read it; when it gets read depends on the CLI, which the daemon takes from 
 | target | what the daemon does after a successful prompt |
 |---|---|
 | `kimi` | presses `ctrl+s` (`herdr agent send-keys <pane> ctrl+s`): a kimi reads its queue only between turns, and this key pulls the text in without interrupting it; then the `Get` reaction. If the key is refused, the human gets an orange **`⚠️ [<dir>] Maybe not delivered`** card (`The message is in the agent's queue, but waking it failed (<code>); …`) — the text is queued but may not be read while the agent is busy — and `Get` is still added. |
+| `agy` | presses `alt+m` (`herdr agent send-keys <pane> alt+m`): Antigravity CLI holds text sent while it is busy until its whole turn ends (its default `Queue` setting), and this key hands it over once the step it is on is done, without cancelling it; with nothing queued, idle or busy, the key changes nothing. Then the `Get` reaction. A refused key is handled as for `kimi` (the **`Maybe not delivered`** card, `Get` still added). |
 | `claude`, `agent_status` = `working` | nothing is pressed, and the message gets the **queued reaction** (`StatusInFlight`, ✈️) instead of `Get`. Claude Code passes queued text to the model as soon as the tool call it is running finishes (the same turn), so the wait is at most one tool call. The human decides, per message, whether that is too long: **adding any other reaction to their own message** (`im.message.reaction.created_v1`) makes the daemon press `ctrl+enter` — Claude Code ≥ 2.1.276's *send-now* key, which **interrupts the current turn** (the running tool call is cancelled) and sends everything queued at once — then swap ✈️ for `Get` (a removal Feishu refuses — `queued.unmark-refused` — leaves both reactions on the message). A refused key leaves the reactions alone, keeps watching the entry, and sends the **`Maybe not delivered`** receipt (`The interrupt could not be sent (<code>). …`). The daemon's own ✈️ echoed back as an event, removals, and reactions on messages it is not watching are ignored. |
 | `claude`, any other status · any other kind · no agent detected | nothing: `Get` as before. An idle claude reads the text at once; other CLIs are not exercised. |
 
@@ -301,14 +303,14 @@ the daemon looks for the moment claude read the entry:
 
 **The stuck alert.** Every 5 s the daemon runs `herdr agent list` for the bindings that have `away: true`
 and a pane, and skips any project with a question pending (it is looked at again once the question is
-answered). Only a session in `blocked` (a permission prompt, a choice dialog — herdr's own judgement) triggers
-anything; idle and finished sessions never do. Outside herdr `paneId` is never recorded, so nothing is polled.
+answered). Only a session in `blocked` (a permission prompt, a choice dialog — herdr's own judgement, plus
+an agy dialog herdr misses, read from the screen as below) triggers anything; idle and finished sessions never do. Outside herdr `paneId` is never recorded, so nothing is polled.
 
-- A pane whose agent is neither `claude` nor `kimi` gets the plain orange **`🔔 [<dir>] waiting for you`**
+- A pane whose agent is not `claude`, `kimi` or `agy` gets the plain orange **`🔔 [<dir>] waiting for you`**
   card (terminal title and pane id) and nothing more, when its status changes *to* `blocked` from a status
   seen on an earlier poll. A pane already blocked when first seen (or when remote mode is switched on) gets
   none.
-- A `claude` or `kimi` pane (source: `src/blocks.ts`, `src/screen.ts`) that is `blocked` with no open card
+- A `claude`, `kimi` or `agy` pane (source: `src/blocks.ts`, `src/screen.ts`) that is `blocked` with no open card
   for the prompt it shows gets one — including a pane first seen already blocked (Claude Code's start-up
   trust prompt) and a pane already blocked when remote mode is switched on, which gets exactly one card.
   The daemon reads the screen (`herdr agent read <pane> --source visible`; herdr does not let a blocked pane
@@ -322,9 +324,35 @@ anything; idle and finished sessions never do. Outside herdr `paneId` is never r
   Code will automatically`, one word, `this request in`, the time), so another verb or other words after the
   time are covered as well, wherever a narrow pane folds it.
 
-- *A question* (`AskUserQuestion` / Kimi's question form): no card. The daemon presses Esc, looks at the pane
-  once a second for up to 20 s until it leaves `blocked`, then injects the redirect line through the usual
-  channel (`[lark-connector remote] Remote mode is on and the human is away, so your question prompt was
+  Antigravity CLI draws its dialogs differently (`>` for the cursor, a `↑/↓ Navigate · …` hint row, the
+  dialog's title on the line above its rule, a start-up trust check with no rule at all); the parser reads
+  each CLI's own form.
+
+  **herdr does not report every agy dialog as `blocked`.** As observed on 2026-12-15 (Antigravity CLI 1.5.30,
+  herdr 0.9.5 with its `agy` detection manifest `2026.10.05.1`), a file-write approval (`Allow creation of this
+  file?`, hint row `↑/↓ Navigate · f full diff`) is reported `done`. So for an `agy` pane of a project with
+  `away: true`, and only for such a pane, the daemon reads the screen whenever herdr reports it `idle` or
+  `done`: a dialog's hint row (`↑/↓ Navigate · …`) below the last rule on screen (anywhere, with no rule)
+  makes the pane count as `blocked` (the slash-command menu, whose hint row ends `tab Complete`, does not);
+  a screen that cannot be read makes it count as `unknown` for that round, which changes nothing. From there
+  it is the flow below: the card, the answer by number, the check after the key. The injection checks for
+  itself, remote mode on or off: before typing a phone message into an `agy` pane herdr calls `idle` or
+  `done`, the daemon reads that one pane, and with a dialog up, or a screen it cannot read, it types nothing
+  and sends a receipt instead (the `agent_blocked` and `screen_unreadable` rows of the receipt table above):
+  a dialog would take the message's characters as key presses and its Enter as a yes. Claude Code and Kimi
+  CLI panes are never read while herdr reports them idle. To see whether herdr itself still misses the
+  prompt: in a scratch directory, switch agy to the `default` mode (shift+tab until the status line reads
+  `Mode:default`), ask it to create a file with its file-write tool (not the shell), and while `Allow creation
+  of this file?` is on screen run the command below. Its `state:` line reads `blocked` once herdr sees the
+  prompt; anything else means it is still missed. Its `manifest:` line names the detection rules in use.
+
+  ```bash
+  herdr agent explain <pane>
+  ```
+
+- *A question* (`AskUserQuestion` / Kimi's question form / Antigravity CLI's, the dialog whose hint row ends
+  `esc Skip`): no card. The daemon presses Esc, looks at the pane once a second for up to 20 s until it leaves
+  `blocked`, then injects the redirect line through the usual channel (`[lark-connector remote] Remote mode is on and the human is away, so your question prompt was
   cancelled. Ask the same question again with the agent-lark skill's ask command so it reaches their
   phone.`), so the question arrives as an `ask` card. If the pane is still blocked after 20 s (or Esc is
   refused), the prompt is pushed as a card after all, and it cannot be answered by number; later polls that
