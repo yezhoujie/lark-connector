@@ -352,10 +352,14 @@ an agy dialog herdr misses, read from the screen as below) triggers anything; id
 
 - *A question* (`AskUserQuestion` / Kimi's question form / Antigravity CLI's, the dialog whose hint row ends
   `esc Skip`): no card. The daemon presses Esc, looks at the pane once a second for up to 20 s until it leaves
-  `blocked`, then injects the redirect line through the usual channel (`[lark-connector remote] Remote mode is on and the human is away, so your question prompt was
-  cancelled. Ask the same question again with the agent-lark skill's ask command so it reaches their
-  phone.`), so the question arrives as an `ask` card. If the pane is still blocked after 20 s (or Esc is
-  refused), the prompt is pushed as a card after all, and it cannot be answered by number; later polls that
+  `blocked`, then injects the redirect line through the usual channel (`[lark-connector remote] Remote mode is
+  on and the human is away, so your question prompt was cancelled. Ask the same question again with the
+  agent-lark skill's ask command so it reaches their phone.`), so the question arrives as an `ask` card.
+  Antigravity CLI's form skips one question per Esc (`Question 1/2` → `Question 2/2` → gone): while the daemon
+  waits, a question page not pressed yet gets an Esc of its own (at most 10 more for one form); a page already
+  pressed (a slow redraw, or a form sending a page back) gets nothing more. If the pane is still blocked after 20 s (or Esc is
+  refused), the prompt is pushed as a card after all, which says it is the agent's own question form and
+  cannot be answered from the phone (a number sent to it gets a receipt saying the same); later polls that
   still find the same question leave that card as it is (no second Esc).
 - *Any other prompt* (permission, trust check, or one that cannot be told apart): the daemon pushes the
   `🔔` card with the prompt text and opens **one record per project** (in memory; a project never has two

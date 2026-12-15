@@ -404,11 +404,11 @@ node <skill dir>/dist/cli.mjs setup   # once per machine, on a terminal: menu �
   check, anything only the human can answer — and never while a question of yours is pending. For Claude Code,
   Kimi CLI and Antigravity CLI the card shows the prompt itself, and the human answers by sending its number in
   the group; the daemon presses that option in your terminal, so you simply carry on. Nothing is pushed for
-  "finished" or "idle". **Do not use your own question tool** (`AskUserQuestion`, Kimi's or Antigravity CLI's
-  question form) while remote mode is on: the daemon cancels the prompt with Esc and injects
-  `[lark-connector remote] Remote mode is on and the human is away, so your question prompt was cancelled. Ask
-  the same question again with the agent-lark skill's ask command so it reaches their phone.` Do exactly that:
-  ask the same question again with `ask`. Details: `references/daemon.md` §5.
+  "finished" or "idle". **Do not use your own question tool** (`AskUserQuestion` in Claude Code, `ask_question`
+  in Antigravity CLI, Kimi's question form) while remote mode is on: the daemon cancels the prompt with Esc and
+  injects `[lark-connector remote] Remote mode is on and the human is away, so your question prompt was
+  cancelled. Ask the same question again with the agent-lark skill's ask command so it reaches their phone.` Do
+  exactly that: ask the same question again with `ask`. Details: `references/daemon.md` §5.
 - `rename "<task>"` renames the live group to `<task> [<dir>]` when the work changes; `unbind` lets the
   group go when the work is done (the group stays in Feishu; the next `away on` in the same directory
   offers it back), `unbind --dissolve` dissolves it in Feishu and forgets it — ask the human which they

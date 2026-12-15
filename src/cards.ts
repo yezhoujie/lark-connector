@@ -228,6 +228,8 @@ export type StatusView = {
   screen: ParsedScreen;
   /** The raw screen text; its last lines are shown when `screen.kind` is `unknown` (the parser keeps no block then). */
   raw?: string;
+  /** The prompt is the agent's own question form that could not be cancelled: it says so instead of "cannot make out". */
+  question?: boolean;
 } & (
   | {
       /** Defaults to `open`. */
@@ -284,7 +286,7 @@ export function statusCard(projectLabel: string, detail: string, lang: Lang = 'e
 
   if (state === 'open') {
     if (screen.kind === 'unknown') {
-      elements.push(note(T.statusHintUnknown));
+      elements.push(note(view.question ? T.statusHintQuestion : T.statusHintUnknown));
     } else {
       if (!screen.numbered) {
         elements.push(md(`**${T.statusNumbering}**\n\n${screen.options.map((o) => `${o.n}. ${o.label}`).join('\n')}`));
