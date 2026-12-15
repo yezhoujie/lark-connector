@@ -11,6 +11,25 @@ Before 0.2.0 this repository was a section of the `agent-remote-communication-sk
 `agent-lark/vX.Y.Z` there; the entries below for those versions are unchanged, and the same versions are
 tagged plain `vX.Y.Z` here.
 
+### [0.4.9][lark-connector-0.4.9] - 2026-12-15
+
+#### Fixed
+
+- An Antigravity CLI question form with several questions is now redirected to `ask` like a single one. Each Esc
+  skips only the question on screen (`Question 1/2` → `Question 2/2`), so the pane was still stuck when the 20 s
+  wait ran out and the form came back as a card that cannot be answered by number. While it waits, the daemon now
+  gives each question page not pressed yet an Esc of its own (at most 10 more for one form); a page already
+  pressed gets nothing more (`references/daemon.md`).
+- A question form that could not be cancelled and is pushed as a card after all now says so: the card and the
+  receipt for a number sent to it read that this is the agent's own question form, which cannot be answered from
+  the phone, instead of "cannot make out the options". This covers Claude Code and Kimi CLI as well.
+
+#### Changed
+
+- `SKILL.md` and the example remote-mode rules name each agent's own question tool (`AskUserQuestion` in Claude
+  Code, `ask_question` in Antigravity CLI, Kimi's question form), so the agent asks through `ask` in the first
+  place and the daemon's redirect stays a fallback.
+
 ### [0.4.8][lark-connector-0.4.8] - 2026-12-15
 
 #### Added
@@ -458,6 +477,7 @@ Feishu custom app of your own instead of a public notification service.
 - `node --test` suite (cards, validation, IPC, daemon with a fake Feishu channel, the CLI against a fake daemon)
   on ubuntu / windows / macos × Node 22 / 24.
 
+[lark-connector-0.4.9]: https://github.com/yezhoujie/lark-connector/compare/v0.4.8...v0.4.9
 [lark-connector-0.4.8]: https://github.com/yezhoujie/lark-connector/compare/v0.4.7...v0.4.8
 [lark-connector-0.4.7]: https://github.com/yezhoujie/lark-connector/compare/v0.4.6...v0.4.7
 [lark-connector-0.4.6]: https://github.com/yezhoujie/lark-connector/compare/v0.4.5...v0.4.6
