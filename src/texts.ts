@@ -71,6 +71,7 @@ export const zh = {
   interruptFailed: '打断没发出去（{why}）。消息还在 agent 的队列里，它跑完手头的命令就会读到。',
   receiptNoPane: '这个项目还没有记录到 herdr 窗格，消息没处可送。',
   promptAgentBlocked: '终端里的 agent 正卡在一个需要你本人确认的提示上，收不了新输入。回电脑前处理一下。',
+  injectScreenUnreadable: '读不到终端的屏幕，没法确认 agent 是不是正卡在一个提示上，所以这条没有发过去。过一会儿再发一次。',
   promptPaneGone: `记录的 herdr 窗格已经不在了。到项目里跑一次 ${CLI} away on 或任意 ${CLI} 命令，重新记录窗格。`,
   promptNoHerdr: '这台机器没有 herdr，或 herdr 没在跑，手机上发的消息没处注入。',
   promptRefused: 'herdr 拒绝了这次注入：{code} {message}',
@@ -178,6 +179,8 @@ export const en: Record<keyof typeof zh, string> = {
   receiptNoPane: 'No herdr pane is recorded for this project, so there is nowhere to deliver the message.',
   promptAgentBlocked:
     'The agent in the terminal is stuck on a prompt only you can answer and cannot take new input. Deal with it when you are back at the computer.',
+  injectScreenUnreadable:
+    'The terminal screen could not be read to check whether the agent is stuck on a prompt, so this message was not sent. Send it again in a moment.',
   promptPaneGone: `The recorded herdr pane is gone. Run ${CLI} away on (or any ${CLI} command) inside the project to record the pane again.`,
   promptNoHerdr: 'This machine has no herdr, or herdr is not running; messages from the phone have nowhere to go.',
   promptRefused: 'herdr refused the injection: {code} {message}',

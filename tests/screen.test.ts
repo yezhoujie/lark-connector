@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { parseScreen } from '../src/screen.js';
+import { agyDialogOpen, parseScreen } from '../src/screen.js';
 import type { ParsedScreen } from '../src/screen.js';
 
 // The test runner starts from the repository root, whichever directory the
@@ -545,4 +545,152 @@ test('a warning line right above the countdown, with no blank line between, keep
   const countdownEdited = text.replace('an unattended session', 'an unattended run');
   assert.notEqual(countdownEdited, text);
   assert.notEqual(fingerprint(countdownEdited), fp);
+});
+
+// ---- Antigravity CLI (agy): `>` cursor, the dialog's title sits above its rule, `↑/↓ Navigate` hint row ----
+
+test('agy command approval is a numbered choice, its title kept, the cursor on 1', () => {
+  const p = parseScreen(load('agy-bash'), 'agy');
+  assert.equal(p.kind, 'choice');
+  assert.equal(p.numbered, true);
+  assert.deepEqual(summary(p), [
+    [1, 'Yes, run command', true],
+    [2, "Yes, and always allow in this conversation for commands that start with 'echo probe > ./probe.txt'", false],
+    [3, "Yes, and always allow for commands that start with 'echo probe > ./probe.txt' (Persist to settings.json)", false],
+    [4, 'No, cancel', false],
+  ]);
+  assert.equal(first(p), 'Command');
+  assert.equal(last(p), '↑/↓ Navigate · tab Amend · ctrl+g edit/expand command');
+  assert.ok(p.block.some((l) => l.trim() === 'echo probe > ./probe.txt'));
+  assert.ok(p.block.every((l) => !l.includes(RULE)));
+  assert.ok(!p.block.some((l) => l.startsWith('> Run exactly')), 'the echoed request above the dialog is not part of it');
+  assert.ok(!p.block.some((l) => l.startsWith('Mode:')), 'the status line under the hint row is not part of it');
+});
+
+test('agy file-write approval is a numbered choice titled Create file', () => {
+  const p = parseScreen(load('agy-write'), 'agy');
+  assert.equal(p.kind, 'choice');
+  assert.equal(p.numbered, true);
+  assert.deepEqual(summary(p), [
+    [1, 'Yes, allow creation', true],
+    [2, 'No, deny creation', false],
+  ]);
+  assert.equal(first(p), 'Create file');
+  assert.equal(last(p), '↑/↓ Navigate · f full diff');
+  assert.ok(p.block.some((l) => l.trim() === 'Allow creation of this file?'));
+});
+
+test('agy trust prompt fills the screen with no rule: read from its first line, options counted from the top', () => {
+  const p = parseScreen(load('agy-trust'), 'agy');
+  assert.equal(p.kind, 'choice');
+  assert.equal(p.numbered, false);
+  assert.deepEqual(summary(p), [
+    [1, 'Yes, I trust this folder', true],
+    [2, 'No, exit', false],
+  ]);
+  assert.equal(first(p), 'Accessing workspace:');
+  assert.equal(last(p), '↑/↓ Navigate · enter Confirm');
+});
+
+test('agy question is recognised by the esc Skip hint row', () => {
+  const p = parseScreen(load('agy-question'), 'agy');
+  assert.equal(p.kind, 'question');
+  assert.equal(p.numbered, true);
+  assert.deepEqual(summary(p), [
+    [1, 'red', true],
+    [2, 'green', false],
+    [3, 'blue', false],
+    [4, 'Write-in...', false],
+  ]);
+  assert.equal(first(p), 'Question');
+  assert.equal(last(p), '↑/↓ Navigate · enter Select · esc Skip');
+});
+
+test('an agy command that quotes "esc Skip" is still a permission, not a question', () => {
+  const text = load('agy-bash').replaceAll('echo probe > ./probe.txt', 'echo "esc Skip"');
+  assert.ok(text.includes('   echo "esc Skip"'));
+  const p = parseScreen(text, 'agy');
+  assert.equal(p.kind, 'choice');
+  assert.deepEqual(
+    p.options.map((o) => o.n),
+    [1, 2, 3, 4],
+  );
+});
+
+test('moving the agy cursor keeps the fingerprint and moves the cursor flag', () => {
+  const text = load('agy-bash');
+  const moved = text.replace('> 1. Yes, run command', '  1. Yes, run command').replace('  4. No, cancel', '> 4. No, cancel');
+  assert.notEqual(moved, text);
+  const a = parseScreen(text, 'agy');
+  const b = parseScreen(moved, 'agy');
+  assert.equal(a.fingerprint, b.fingerprint);
+  assert.notEqual(a.fingerprint, '');
+  assert.deepEqual(
+    b.options.map((o) => o.cursor),
+    [false, false, false, true],
+  );
+});
+
+test('moving the cursor on the agy trust prompt keeps the fingerprint too', () => {
+  const text = load('agy-trust');
+  const moved = text.replace('> Yes, I trust this folder', '  Yes, I trust this folder').replace('  No, exit', '> No, exit');
+  assert.notEqual(moved, text);
+  const a = parseScreen(text, 'agy');
+  const b = parseScreen(moved, 'agy');
+  assert.equal(a.fingerprint, b.fingerprint);
+  assert.deepEqual(
+    b.options.map((o) => o.cursor),
+    [false, true],
+  );
+});
+
+test('an unnumbered agy list at the very top of the screen is a clipped view, so unknown', () => {
+  const text = '> Yes, I trust this folder\n  No, exit\n\n  ↑/↓ Navigate · enter Confirm\nMode:auto | model\n';
+  assert.equal(parseScreen(text, 'agy').kind, 'unknown');
+});
+
+test('the agy prompt box at rest (one `>` line between rules) is not a prompt', () => {
+  const text = `${RULE}\n> Run the tests\n\n  done.\n\n${RULE}\n>\n${RULE}\nMode:auto | model\n`;
+  assert.equal(parseScreen(text, 'agy').kind, 'unknown');
+});
+
+test('an agy screen with rules is never read whole: an unnumbered dialog whose own rule sits right on its options is unknown', () => {
+  // agy echoes every request as `> …` under a rule, so every rule on screen is
+  // followed by a cursor-like line; with the dialog's own rule right above its
+  // options too, no rule is left to mark the top.
+  const banner = '      ▄▀▀▄        Antigravity CLI 1.5.30\n     ▀▀▀▀▀▀       user@example.com (Plan)\n';
+  const text = `${banner}${RULE}\n> Do the thing\n\n● Ran 1 command\n\nChoose\n${RULE}\n> Option A\n  Option B\n\n  ↑/↓ Navigate · enter Confirm\nMode:auto | model\n`;
+  const p = parseScreen(text, 'agy');
+  assert.equal(p.kind, 'unknown');
+  assert.ok(!p.block.some((l) => l.includes('user@example.com')));
+});
+
+// ---- whether an agy dialog is up, read from the screen alone (herdr does not report every one as blocked) ----
+
+test('an agy dialog is up when its hint row sits at the bottom: approvals, the trust check, a question', () => {
+  for (const name of ['agy-bash', 'agy-write', 'agy-trust', 'agy-question']) {
+    assert.equal(agyDialogOpen(load(name)), true, name);
+  }
+});
+
+test('the agy slash-command menu is not a dialog, though its hint row also starts with Navigate', () => {
+  const text = load('agy-slash');
+  assert.ok(text.includes('↑/↓ Navigate · enter Select · tab Complete'));
+  assert.equal(agyDialogOpen(text), false);
+});
+
+test('an agy screen at rest, at work, or with the hint row only in the conversation above is no dialog', () => {
+  const atRest = `  done.\n\n${RULE}\n>\n${RULE}\nMode:auto | model\n`;
+  const atWork = `● Running (sleep 7)\n⣾  Running command... 2s\n${RULE}\n>\n${RULE}\nMode:auto | model\n`;
+  const quoted = `↑/↓ Navigate · f full diff\n  is what the dialog said.\n\n${RULE}\n>\n${RULE}\nMode:auto | model\n`;
+  assert.equal(agyDialogOpen(atRest), false);
+  assert.equal(agyDialogOpen(atWork), false);
+  assert.equal(agyDialogOpen(quoted), false);
+  assert.equal(agyDialogOpen(''), false);
+});
+
+test('an agy dialog is still up with a status line of several rows under its hint row', () => {
+  const text = load('agy-write').replace(/^Mode:.*$/m, 'Mode:default | model\nbranch main · 2 changes\nquota 14% of 5h');
+  assert.ok(text.includes('quota 14%'));
+  assert.equal(agyDialogOpen(text), true);
 });

@@ -3,7 +3,7 @@
 // prompt that is, and which options it offers. Pure: text in, result out.
 
 /** The coding-agent CLIs whose prompts can be recognised. */
-export type ScreenCli = 'claude' | 'kimi';
+export type ScreenCli = 'claude' | 'kimi' | 'agy';
 
 export interface ScreenOption {
   /** The number that picks this option: the one printed on screen, or, when
@@ -37,10 +37,41 @@ export interface ParsedScreen {
 }
 
 const RULE = /^\s*─{20,}\s*$/;
-const FOOTER = /esc to cancel|esc cancel|↵ confirm|enter to confirm|enter to select/i;
-const NUMBERED = /^\s*(?<cur>[❯▶→])?\s*(?:(?<n>\d+)\.|\[(?<m>\d+)\])\s+(?<label>.+?)\s*$/;
-const CURSOR_ONLY = /^\s*❯\s+\S/;
-const CURSOR_MARK = /^\s*[❯▶→]\s*/;
+
+/** How one CLI draws its prompts: the option lines, the cursor, the hint row under them. */
+interface Dialect {
+  /** An option line with its number (`1.` or `[1]`), the cursor marker optional in front. */
+  numbered: RegExp;
+  /** An unnumbered option line with the cursor on it. */
+  cursorOnly: RegExp;
+  /** The cursor marker at the start of a line, with the space after it. */
+  cursorMark: RegExp;
+  /** The hint row under the options. */
+  footer: RegExp;
+}
+
+const CLAUDE_KIMI: Dialect = {
+  numbered: /^\s*(?<cur>[❯▶→])?\s*(?:(?<n>\d+)\.|\[(?<m>\d+)\])\s+(?<label>.+?)\s*$/,
+  cursorOnly: /^\s*❯\s+\S/,
+  cursorMark: /^\s*[❯▶→]\s*/,
+  footer: /esc to cancel|esc cancel|↵ confirm|enter to confirm|enter to select/i,
+};
+
+// Antigravity CLI marks the cursor with `>` and puts a `↑/↓ Navigate · …` hint
+// row under every dialog. Its dialogs title themselves on the line above their
+// rule (`Command`, `Create file`, `Question`), and the start-up trust check
+// fills the screen with no rule at all.
+const AGY: Dialect = {
+  numbered: /^\s*(?<cur>>)?\s*(?:(?<n>\d+)\.|\[(?<m>\d+)\])\s+(?<label>.+?)\s*$/,
+  cursorOnly: /^\s*>\s+\S/,
+  cursorMark: /^\s*>\s*/,
+  footer: /^\s*↑\/↓ Navigate\b/,
+};
+/** The hint row of Antigravity CLI's question form, matched on that row alone. */
+const AGY_SKIP = /\besc Skip\b/;
+
+const DIALECTS: Record<ScreenCli, Dialect> = { claude: CLAUDE_KIMI, kimi: CLAUDE_KIMI, agy: AGY };
+
 // Claude Code's notice that an unattended prompt will be refused, redrawn every
 // second (`in 1:22`; `in about 2 minutes` for screen readers). Its wording has
 // changed between releases: `deny this request in 1:22, to avoid blocking
@@ -86,6 +117,7 @@ const unknown = (): ParsedScreen => ({ kind: 'unknown', block: [], options: [], 
 /** Finds the prompt at the bottom of `text` and describes it. */
 export function parseScreen(text: string, cli: ScreenCli): ParsedScreen {
   const lines = text.split('\n').map((l) => l.trimEnd());
+  const { numbered: NUMBERED, cursorOnly: CURSOR_ONLY, cursorMark: CURSOR_MARK, footer: FOOTER } = DIALECTS[cli];
 
   // The last option line anchors everything else.
   let anchor = -1;
@@ -149,8 +181,22 @@ export function parseScreen(text: string, cli: ScreenCli): ParsedScreen {
   // to start at the first line on screen, provided its numbers run from 1
   // (checked with the options below). Anything else is a clipped view.
   const clipped = r < 0;
-  if (clipped && !(numbered && footer)) return unknown();
-  const start = clipped ? lines.findIndex((l) => l.trim() !== '') - 1 : (rules[r] as number);
+  const firstLine = lines.findIndex((l) => l.trim() !== '');
+  // Antigravity CLI's trust check fills the screen and has no rule: an
+  // unnumbered list with its hint row under it is the whole prompt, provided
+  // there is no rule anywhere on screen and something is shown above the
+  // options. Options at the very top of the screen are a clipped view, as for
+  // any other CLI; so is a screen whose rules were all passed over above.
+  const wholeScreen = cli === 'agy' && rules.length === 0 && !numbered && footer && group[0] > firstLine;
+  if (clipped && !(numbered && footer) && !wholeScreen) return unknown();
+  // Antigravity CLI titles a dialog on the line right above its rule; the
+  // block starts there, and the rule itself is dropped below like any other.
+  // Every agy dialog seen has its title there; an untitled one would bring
+  // that line of the conversation above it onto the card instead.
+  const ruleAt = clipped ? -1 : (rules[r] as number);
+  const title = ruleAt > 0 ? (lines[ruleAt - 1] as string) : '';
+  const titled = cli === 'agy' && title.trim() !== '' && !RULE.test(title);
+  const start = clipped ? firstLine - 1 : titled ? ruleAt - 2 : ruleAt;
 
   const block = lines.slice(start + 1, end + 1).filter((l) => !RULE.test(l));
   while (block.length > 0 && (block[0] as string).trim() === '') block.shift();
@@ -187,16 +233,43 @@ export function parseScreen(text: string, cli: ScreenCli): ParsedScreen {
   // Without a rule to mark its top, only a list numbered from 1 is trusted to be the whole list.
   if (clipped && options[0]?.n !== 1) return unknown();
 
-  // Matched whole, never as a substring: a permission prompt's command may
-  // quote these very words (a grep for them, say) and is still a permission.
+  // Matched whole, never as a substring, or on the hint row alone: a
+  // permission prompt's command may quote these very words (a grep for them,
+  // say) and is still a permission.
   const isQuestion =
     cli === 'claude'
       ? options.some((o) => o.label.trim() === 'Chat about this') || block.some((l) => l.trim() === 'Ready to submit your answers?')
-      : (block[0] as string).trim() === 'question';
+      : cli === 'kimi'
+        ? (block[0] as string).trim() === 'question'
+        : footer && AGY_SKIP.test(lines[end] as string);
 
   const fingerprint = settleCountdown(block.map((l) => l.replace(CURSOR_MARK, '').replace(/\s+/g, ' ').trim()))
     .filter((l) => l !== '')
     .join('\n');
 
   return { kind: isQuestion ? 'question' : 'choice', block, options, numbered, fingerprint };
+}
+
+/** The hint row of Antigravity CLI's slash-command menu: drawn like a dialog's, but the agent is idle. */
+const AGY_MENU = /\btab Complete\b/;
+
+/**
+ * Whether an Antigravity CLI dialog (an approval, the trust check, a question)
+ * is up on `text`: its hint row is below the last rule on screen (anywhere,
+ * when there is no rule), the slash-command menu left out. At rest or at work
+ * agy draws its prompt box last, between two rules, so nothing the
+ * conversation shows can be below the last rule; a dialog replaces that box.
+ * herdr does not report every agy dialog as blocked (the file-write approval
+ * of agy 1.5.30 comes out `done`), so the screen has the last word.
+ */
+export function agyDialogOpen(text: string): boolean {
+  const lines = text.split('\n');
+  let lastRule = -1;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (RULE.test(lines[i] as string)) {
+      lastRule = i;
+      break;
+    }
+  }
+  return lines.slice(lastRule + 1).some((l) => AGY.footer.test(l) && !AGY_MENU.test(l));
 }

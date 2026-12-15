@@ -22,7 +22,7 @@ interface Card {
   body: { elements: Array<{ tag: string; content?: string }> };
 }
 
-function setup(opts: { cli?: 'claude' | 'kimi'; timing?: Partial<BlockTiming> } = {}) {
+function setup(opts: { cli?: 'claude' | 'kimi' | 'agy'; timing?: Partial<BlockTiming> } = {}) {
   /** While true, every card send is refused by Feishu. */
   const sendFails = { on: false };
   /** Runs inside every card send, before it resolves. */
@@ -252,6 +252,44 @@ test('a kimi question: esc, then the redirect only after the pane has left block
   assert.deepEqual(s.injects, [msg.promptRedirect]);
   assert.ok(polls >= 2, `checked the state more than once (${polls})`);
   assert.equal(s.sentCards().length, 0);
+});
+
+// ---- Antigravity CLI (agy): the same flow on its own screens ----
+
+test('an agy permission prompt pushes a card with the prompt itself, and a number presses that digit', async () => {
+  const s = setup({ cli: 'agy' });
+  await s.block(sample('agy-bash'));
+  const cards = s.sentCards();
+  assert.equal(cards.length, 1);
+  assert.match(String(cards[0]!.card.body.elements[1]!.content), /Requesting permission for:/);
+  assert.match(noteOf(cards[0]!.card), new RegExp(T.statusHintReply));
+  s.onKeys(() => s.setStatus('working'));
+  assert.equal(await s.relay.onMessage(s.b, '4', 'om_h'), true);
+  await s.relay.idle();
+  assert.deepEqual(s.herdr.presses, [{ paneId: PANE, keys: ['4'] }]);
+  assert.deepEqual(s.receipts, []);
+});
+
+test('the agy trust prompt has no numbers on screen: 2 moves the cursor down, then enter', async () => {
+  const s = setup({ cli: 'agy' });
+  await s.block(sample('agy-trust'));
+  assert.equal(s.sentCards().length, 1);
+  s.onKeys(() => s.setStatus('working'));
+  await s.relay.onMessage(s.b, '2', 'om_h');
+  await s.relay.idle();
+  assert.deepEqual(s.herdr.presses.at(-1)?.keys, ['down', 'enter']);
+});
+
+test('an agy question is skipped with esc, no card, and the agent is told to re-ask with ask', async () => {
+  const s = setup({ cli: 'agy' });
+  s.onKeys((keys) => {
+    if (keys.includes('esc')) s.setStatus('working');
+  });
+  await s.block(sample('agy-question'));
+  await s.relay.idle();
+  assert.deepEqual(s.herdr.presses, [{ paneId: PANE, keys: ['esc'] }]);
+  assert.equal(s.sentCards().length, 0);
+  assert.deepEqual(s.injects, [msg.promptRedirect]);
 });
 
 test('esc does nothing for the whole wait: falls back to pushing a card, which cannot be answered by number', async () => {
