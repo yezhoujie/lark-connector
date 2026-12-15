@@ -11,6 +11,38 @@ Before 0.2.0 this repository was a section of the `agent-remote-communication-sk
 `agent-lark/vX.Y.Z` there; the entries below for those versions are unchanged, and the same versions are
 tagged plain `vX.Y.Z` here.
 
+### [0.4.8][lark-connector-0.4.8] - 2026-12-15
+
+#### Added
+
+- Antigravity CLI (herdr's agent kind `agy`) is relayed like Claude Code and Kimi CLI. A prompt it is stuck on
+  reaches the phone as a 🔔 *waiting for you* card with the prompt itself, answered by number: a numbered approval
+  takes the digit, the start-up trust check (no numbers on screen) is driven with arrow keys and enter, and agy's
+  own question form is skipped with Esc so the agent asks again through `ask`. The screen parser reads agy's form:
+  the `>` cursor, the `↑/↓ Navigate · …` hint row, the dialog's title on the line above its rule, and the
+  full-screen trust check with no rule at all. After a phone message is typed into an agy pane the daemon presses
+  `alt+m`, which hands the text to the current turn once the step agy is on is done, without cancelling it (agy
+  otherwise holds it until its whole turn ends); the message gets `Get` at once, as for kimi
+  (`references/daemon.md`).
+
+#### Fixed
+
+- A phone message is no longer typed into an agy dialog that herdr reports as idle. herdr's `agy` detection rules
+  (manifest `2026.10.05.1`) report the file-write approval of Antigravity CLI 1.5.30 (`Allow creation of this
+  file?`) as `done`, so the text went in as key presses: the approval was granted, the message itself was lost,
+  and it still got `Get`. Before typing into an agy pane that herdr calls idle or done, the daemon now reads that
+  pane, remote mode on or off; with a dialog up it sends the *stuck on a prompt* receipt instead, and with a
+  screen it cannot read, a new receipt saying the message was not sent. For an agy pane of a project in remote
+  mode the poll reads the same way, so such a dialog also gets its card and its answer by number. Claude Code and
+  Kimi CLI panes are still never read while herdr reports them idle.
+
+#### Changed
+
+- `references/failures.md` says what to look at when 🔔 *waiting for you* cards keep expiring while the terminal
+  shows the same prompt: a run of `changed-unanswered` / `stale-before-keys` in the daemon log and no
+  `block.keys`, the known cause (a Claude Code release rewording its unattended-session countdown), and how to
+  capture the screen for a fix.
+
 ### [0.4.7][lark-connector-0.4.7] - 2026-11-02
 
 #### Fixed
@@ -426,6 +458,7 @@ Feishu custom app of your own instead of a public notification service.
 - `node --test` suite (cards, validation, IPC, daemon with a fake Feishu channel, the CLI against a fake daemon)
   on ubuntu / windows / macos × Node 22 / 24.
 
+[lark-connector-0.4.8]: https://github.com/yezhoujie/lark-connector/compare/v0.4.7...v0.4.8
 [lark-connector-0.4.7]: https://github.com/yezhoujie/lark-connector/compare/v0.4.6...v0.4.7
 [lark-connector-0.4.6]: https://github.com/yezhoujie/lark-connector/compare/v0.4.5...v0.4.6
 [lark-connector-0.4.5]: https://github.com/yezhoujie/lark-connector/compare/v0.4.4...v0.4.5
