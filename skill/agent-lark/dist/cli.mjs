@@ -136329,6 +136329,7 @@ var init_texts = __esm({
       interruptFailed: "\u6253\u65AD\u6CA1\u53D1\u51FA\u53BB\uFF08{why}\uFF09\u3002\u6D88\u606F\u8FD8\u5728 agent \u7684\u961F\u5217\u91CC\uFF0C\u5B83\u8DD1\u5B8C\u624B\u5934\u7684\u547D\u4EE4\u5C31\u4F1A\u8BFB\u5230\u3002",
       receiptNoPane: "\u8FD9\u4E2A\u9879\u76EE\u8FD8\u6CA1\u6709\u8BB0\u5F55\u5230 herdr \u7A97\u683C\uFF0C\u6D88\u606F\u6CA1\u5904\u53EF\u9001\u3002",
       promptAgentBlocked: "\u7EC8\u7AEF\u91CC\u7684 agent \u6B63\u5361\u5728\u4E00\u4E2A\u9700\u8981\u4F60\u672C\u4EBA\u786E\u8BA4\u7684\u63D0\u793A\u4E0A\uFF0C\u6536\u4E0D\u4E86\u65B0\u8F93\u5165\u3002\u56DE\u7535\u8111\u524D\u5904\u7406\u4E00\u4E0B\u3002",
+      injectScreenUnreadable: "\u8BFB\u4E0D\u5230\u7EC8\u7AEF\u7684\u5C4F\u5E55\uFF0C\u6CA1\u6CD5\u786E\u8BA4 agent \u662F\u4E0D\u662F\u6B63\u5361\u5728\u4E00\u4E2A\u63D0\u793A\u4E0A\uFF0C\u6240\u4EE5\u8FD9\u6761\u6CA1\u6709\u53D1\u8FC7\u53BB\u3002\u8FC7\u4E00\u4F1A\u513F\u518D\u53D1\u4E00\u6B21\u3002",
       promptPaneGone: `\u8BB0\u5F55\u7684 herdr \u7A97\u683C\u5DF2\u7ECF\u4E0D\u5728\u4E86\u3002\u5230\u9879\u76EE\u91CC\u8DD1\u4E00\u6B21 ${CLI} away on \u6216\u4EFB\u610F ${CLI} \u547D\u4EE4\uFF0C\u91CD\u65B0\u8BB0\u5F55\u7A97\u683C\u3002`,
       promptNoHerdr: "\u8FD9\u53F0\u673A\u5668\u6CA1\u6709 herdr\uFF0C\u6216 herdr \u6CA1\u5728\u8DD1\uFF0C\u624B\u673A\u4E0A\u53D1\u7684\u6D88\u606F\u6CA1\u5904\u6CE8\u5165\u3002",
       promptRefused: "herdr \u62D2\u7EDD\u4E86\u8FD9\u6B21\u6CE8\u5165\uFF1A{code} {message}",
@@ -136434,6 +136435,7 @@ var init_texts = __esm({
       interruptFailed: "The interrupt could not be sent ({why}). The message is still in the agent's queue; it will be read once the current command finishes.",
       receiptNoPane: "No herdr pane is recorded for this project, so there is nowhere to deliver the message.",
       promptAgentBlocked: "The agent in the terminal is stuck on a prompt only you can answer and cannot take new input. Deal with it when you are back at the computer.",
+      injectScreenUnreadable: "The terminal screen could not be read to check whether the agent is stuck on a prompt, so this message was not sent. Send it again in a moment.",
       promptPaneGone: `The recorded herdr pane is gone. Run ${CLI} away on (or any ${CLI} command) inside the project to record the pane again.`,
       promptNoHerdr: "This machine has no herdr, or herdr is not running; messages from the phone have nowhere to go.",
       promptRefused: "herdr refused the injection: {code} {message}",
@@ -138003,6 +138005,7 @@ function settleCountdown(lines) {
 }
 function parseScreen(text, cli) {
   const lines = text.split("\n").map((l) => l.trimEnd());
+  const { numbered: NUMBERED, cursorOnly: CURSOR_ONLY, cursorMark: CURSOR_MARK, footer: FOOTER } = DIALECTS[cli];
   let anchor = -1;
   for (let i = lines.length - 1; i >= 0; i--) {
     const l = lines[i];
@@ -138043,8 +138046,13 @@ function parseScreen(text, cli) {
     r--;
   }
   const clipped = r < 0;
-  if (clipped && !(numbered && footer)) return unknown();
-  const start = clipped ? lines.findIndex((l) => l.trim() !== "") - 1 : rules[r];
+  const firstLine = lines.findIndex((l) => l.trim() !== "");
+  const wholeScreen = cli === "agy" && rules.length === 0 && !numbered && footer && group[0] > firstLine;
+  if (clipped && !(numbered && footer) && !wholeScreen) return unknown();
+  const ruleAt = clipped ? -1 : rules[r];
+  const title = ruleAt > 0 ? lines[ruleAt - 1] : "";
+  const titled = cli === "agy" && title.trim() !== "" && !RULE.test(title);
+  const start = clipped ? firstLine - 1 : titled ? ruleAt - 2 : ruleAt;
   const block2 = lines.slice(start + 1, end + 1).filter((l) => !RULE.test(l));
   while (block2.length > 0 && block2[0].trim() === "") block2.shift();
   while (block2.length > 0 && block2[block2.length - 1].trim() === "") block2.pop();
@@ -138072,29 +138080,51 @@ function parseScreen(text, cli) {
   }
   if (options.length < 2) return unknown();
   if (clipped && options[0]?.n !== 1) return unknown();
-  const isQuestion = cli === "claude" ? options.some((o) => o.label.trim() === "Chat about this") || block2.some((l) => l.trim() === "Ready to submit your answers?") : block2[0].trim() === "question";
+  const isQuestion = cli === "claude" ? options.some((o) => o.label.trim() === "Chat about this") || block2.some((l) => l.trim() === "Ready to submit your answers?") : cli === "kimi" ? block2[0].trim() === "question" : footer && AGY_SKIP.test(lines[end]);
   const fingerprint = settleCountdown(block2.map((l) => l.replace(CURSOR_MARK, "").replace(/\s+/g, " ").trim())).filter((l) => l !== "").join("\n");
   return { kind: isQuestion ? "question" : "choice", block: block2, options, numbered, fingerprint };
 }
-var RULE, FOOTER, NUMBERED, CURSOR_ONLY, CURSOR_MARK, AUTO_DENY_START, AUTO_DENY, indentOf, unknown;
+function agyDialogOpen(text) {
+  const lines = text.split("\n");
+  let lastRule = -1;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (RULE.test(lines[i])) {
+      lastRule = i;
+      break;
+    }
+  }
+  return lines.slice(lastRule + 1).some((l) => AGY.footer.test(l) && !AGY_MENU.test(l));
+}
+var RULE, CLAUDE_KIMI, AGY, AGY_SKIP, DIALECTS, AUTO_DENY_START, AUTO_DENY, indentOf, unknown, AGY_MENU;
 var init_screen = __esm({
   "src/screen.ts"() {
     "use strict";
     RULE = /^\s*─{20,}\s*$/;
-    FOOTER = /esc to cancel|esc cancel|↵ confirm|enter to confirm|enter to select/i;
-    NUMBERED = /^\s*(?<cur>[❯▶→])?\s*(?:(?<n>\d+)\.|\[(?<m>\d+)\])\s+(?<label>.+?)\s*$/;
-    CURSOR_ONLY = /^\s*❯\s+\S/;
-    CURSOR_MARK = /^\s*[❯▶→]\s*/;
+    CLAUDE_KIMI = {
+      numbered: /^\s*(?<cur>[❯▶→])?\s*(?:(?<n>\d+)\.|\[(?<m>\d+)\])\s+(?<label>.+?)\s*$/,
+      cursorOnly: /^\s*❯\s+\S/,
+      cursorMark: /^\s*[❯▶→]\s*/,
+      footer: /esc to cancel|esc cancel|↵ confirm|enter to confirm|enter to select/i
+    };
+    AGY = {
+      numbered: /^\s*(?<cur>>)?\s*(?:(?<n>\d+)\.|\[(?<m>\d+)\])\s+(?<label>.+?)\s*$/,
+      cursorOnly: /^\s*>\s+\S/,
+      cursorMark: /^\s*>\s*/,
+      footer: /^\s*↑\/↓ Navigate\b/
+    };
+    AGY_SKIP = /\besc Skip\b/;
+    DIALECTS = { claude: CLAUDE_KIMI, kimi: CLAUDE_KIMI, agy: AGY };
     AUTO_DENY_START = /^[⚠‼]\uFE0F? /;
     AUTO_DENY = /^(?<frame>[⚠‼]\uFE0F? Claude Code will automatically \S+ this request in )(?:\d+:\d{2}|about \d+ (?:minute|second)s?)(?![\d:])/;
     indentOf = (l) => l.length - l.trimStart().length;
     unknown = () => ({ kind: "unknown", block: [], options: [], numbered: false, fingerprint: "" });
+    AGY_MENU = /\btab Complete\b/;
   }
 });
 
 // src/blocks.ts
 function isRelayed(agent) {
-  return agent.agent === "claude" || agent.agent === "kimi";
+  return agent.agent === "claude" || agent.agent === "kimi" || agent.agent === "agy";
 }
 function statusDetail(agent, lang) {
   return (agent.terminal_title_stripped ? `**${agent.terminal_title_stripped}**
@@ -138851,6 +138881,18 @@ async function runDaemon(deps = {}) {
       }
     }
   };
+  const seenAgents = async () => {
+    const live = await herdr.agentList();
+    const watched = new Set(bindings.activeAll().flatMap((b) => b.away && b.paneId ? [b.paneId] : []));
+    return Promise.all(
+      live.map(async (a) => {
+        if (a.agent !== "agy" || a.agent_status !== "idle" && a.agent_status !== "done" || !watched.has(a.pane_id)) return a;
+        const text = await herdr.readScreen(a.pane_id);
+        if (text === null) return { ...a, agent_status: "unknown" };
+        return agyDialogOpen(text) ? { ...a, agent_status: "blocked" } : a;
+      })
+    );
+  };
   const inject = async (b, text, reactTo) => {
     try {
       const live = await herdr.agentList();
@@ -138862,6 +138904,15 @@ async function runDaemon(deps = {}) {
       }
       const line = `${INJECT_PREFIX}${text}`;
       const agent = live.find((a) => a.pane_id === paneId);
+      if (agent?.agent === "agy" && (agent.agent_status === "idle" || agent.agent_status === "done")) {
+        const screen = await herdr.readScreen(paneId);
+        if (screen === null || agyDialogOpen(screen)) {
+          const code = screen === null ? "screen_unreadable" : "agent_blocked";
+          log("inject", { root: b.root, paneId, ok: false, code, by: "screen" });
+          await receipt(b, screen === null ? t(langOf(b)).injectScreenUnreadable : explainPromptFailure(code, void 0, langOf(b)));
+          return;
+        }
+      }
       const transcript = transcriptToWatch(b, agent);
       const outcome = await herdr.promptPane(paneId, line);
       log("inject", { root: b.root, paneId, ok: outcome.ok, code: outcome.code });
@@ -138881,9 +138932,10 @@ async function runDaemon(deps = {}) {
     }
   };
   const afterPrompt = async (b, paneId, agent, line, reactTo, transcript) => {
-    if (agent?.agent === "kimi") {
-      const woken = await herdr.sendKeys(paneId, "ctrl+s");
-      log("inject.wake", { root: b.root, paneId, ok: woken.ok, code: woken.code });
+    const wakeKey = agent ? WAKE_KEYS.get(agent.agent) : void 0;
+    if (wakeKey) {
+      const woken = await herdr.sendKeys(paneId, wakeKey);
+      log("inject.wake", { root: b.root, paneId, key: wakeKey, ok: woken.ok, code: woken.code });
       if (!woken.ok) await receipt(b, fill(t(langOf(b)).wakeFailed, { why: [woken.code, woken.message].filter(Boolean).join(" ") || "?" }), true);
       return false;
     }
@@ -138915,7 +138967,7 @@ async function runDaemon(deps = {}) {
     await receipt(q.b, fill(t(langOf(q.b)).interruptFailed, { why: [r.code, r.message].filter(Boolean).join(" ") || "?" }), true);
   };
   const relay = createBlockRelay({
-    herdr,
+    herdr: { agentList: seenAgents, readScreen: (paneId) => herdr.readScreen(paneId), sendKeys: (paneId, keys) => herdr.sendKeys(paneId, keys) },
     channel,
     binding: (root) => bindings.active(root),
     langOf,
@@ -139233,7 +139285,7 @@ ${msg.renamePermissionHint}` : text;
     }
   };
   const notConnected = () => ({ ok: false, code: 3, message: fill(msg.notConnected, { error: lastError ?? msg.connecting }) });
-  const agents = herdr.agentList;
+  const agents = seenAgents;
   const poll = async () => {
     const away = bindings.activeAll().filter((b) => b.away && b.paneId);
     if (!away.length && !queued.size) return;
@@ -139790,7 +139842,7 @@ ${msg.renamePermissionHint}` : text;
   void connectLoop().catch((err) => log("connect-loop.failed", { err: String(err).slice(0, 200) }));
   return { stop: () => stop("stop()"), done };
 }
-var INJECT_PREFIX, POLL_MS, CONNECT_RETRY_MS, CONNECT_RETRY_MAX_MS, CLOSE_GRACE_MS, CANCEL_CARD_MS, MEDIA_TTL_DAYS, SWEEP_MS, CHAT_LIST_MAX_PAGES, MARKER_CLEARED, DAY_MS, DaemonStartError, MAX_IMAGE_BYTES, MAX_FILE_BYTES, CLOSED_KEEP, SENT_CARDS_KEEP, QUEUED_KEEP, QUEUED_MAX_AGE_MS, QUEUE_EMOJI, TRANSCRIPT_READ_MAX;
+var INJECT_PREFIX, POLL_MS, CONNECT_RETRY_MS, CONNECT_RETRY_MAX_MS, CLOSE_GRACE_MS, CANCEL_CARD_MS, MEDIA_TTL_DAYS, SWEEP_MS, CHAT_LIST_MAX_PAGES, MARKER_CLEARED, DAY_MS, DaemonStartError, MAX_IMAGE_BYTES, MAX_FILE_BYTES, CLOSED_KEEP, SENT_CARDS_KEEP, QUEUED_KEEP, QUEUED_MAX_AGE_MS, QUEUE_EMOJI, WAKE_KEYS, TRANSCRIPT_READ_MAX;
 var init_daemon = __esm({
   "src/daemon.ts"() {
     "use strict";
@@ -139798,6 +139850,7 @@ var init_daemon = __esm({
     init_bindings();
     init_cards();
     init_blocks();
+    init_screen();
     init_creds();
     init_herdr();
     init_ipc();
@@ -139830,6 +139883,10 @@ var init_daemon = __esm({
     QUEUED_KEEP = 20;
     QUEUED_MAX_AGE_MS = 30 * 6e4;
     QUEUE_EMOJI = "StatusInFlight";
+    WAKE_KEYS = /* @__PURE__ */ new Map([
+      ["kimi", "ctrl+s"],
+      ["agy", "alt+m"]
+    ]);
     TRANSCRIPT_READ_MAX = 4 * 1024 * 1024;
   }
 });

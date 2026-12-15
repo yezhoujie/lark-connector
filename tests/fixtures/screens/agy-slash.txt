@@ -1,0 +1,16 @@
+● Edited 1 file (guard.txt) (ctrl+o to expand)
+
+  已创建 guard.txt，内容为单行 x。
+
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+> /
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+> /add-dir                                     Add a directory to the workspace
+  /agents                                      List available custom agents
+  /artifact                                    View and review artifacts
+  /btw                                         Ask a side question without interrupting the current task
+  /changelog                                   Show release notes and changes
+   ↓ 78 more
+
+  ↑/↓ Navigate · enter Select · tab Complete
+Mode:default | Gemini 4 Neon (High) | 5h:13%(⏳3h52m) | 7d:51%(⏳6h40m) | Ctx:10%

@@ -1,0 +1,19 @@
+────────────────────────────────────────────────────────────
+> Run exactly this shell command, nothing else: echo probe > ./probe.txt
+
+● Ran (echo probe > ./probe.txt) (ctrl+o to expand)
+
+Command
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+Requesting permission for:
+   echo probe > ./probe.txt
+
+Run this command?
+> 1. Yes, run command
+  2. Yes, and always allow in this conversation for commands that start with 'echo probe > ./probe.txt'
+  3. Yes, and always allow for commands that start with 'echo probe > ./probe.txt' (Persist to settings.json)
+  4. No, cancel
+
+  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command
+Mode:default | Gemini 4 Neon (High) | 5h:10%(⏳4h35m) | 7d:49%(⏳7h24m) | Ctx:8%

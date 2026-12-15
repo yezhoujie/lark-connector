@@ -79,7 +79,7 @@ export interface BlockRelay {
 
 /** The agents whose screens can be read; any other agent keeps the plain card. */
 export function isRelayed(agent: AgentInfo): agent is AgentInfo & { agent: ScreenCli } {
-  return agent.agent === 'claude' || agent.agent === 'kimi';
+  return agent.agent === 'claude' || agent.agent === 'kimi' || agent.agent === 'agy';
 }
 
 /** The top of a "waiting for you" card: the terminal title in bold, when there is one, over the pane. */

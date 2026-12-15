@@ -2443,6 +2443,63 @@ test('kimi target whose wake-up key is refused: the message keeps its Get reacti
   await daemon.stop();
 });
 
+test('agy target: the prompt is followed by alt+m, which brings the queued text into its current turn, and the Get reaction as usual', PER_TEST, async () => {
+  const { daemon, fake, herdr } = await start();
+  await connected();
+  await request({ type: 'bind', root: '/p', label: 'p', paneId: 'w1:p1', chatId: 'oc_x' });
+  herdr.agents = [agentEntry({ pane_id: 'w1:p1', agent: 'agy', agent_status: 'working' })];
+  await fake.message({ chatId: 'oc_x', content: 'hello there', messageId: 'om_human_1' });
+  await waitFor(() => fake.reactions.length === 1, 'the reaction');
+  assert.equal(herdr.prompts.length, 1);
+  assert.deepEqual(herdr.keys, [{ paneId: 'w1:p1', key: 'alt+m' }]);
+  assert.deepEqual(emojisOn(fake, 'om_human_1'), ['Get']);
+  assert.equal(cardsSent(fake).length, 0);
+  await daemon.stop();
+});
+
+test('agy target whose alt+m is refused: the message keeps its Get reaction, and a "maybe not delivered" receipt names the code', PER_TEST, async () => {
+  const { daemon, fake, herdr } = await start();
+  await connected();
+  await request({ type: 'bind', root: '/p', label: 'p', paneId: 'w1:p1', chatId: 'oc_x' });
+  herdr.agents = [agentEntry({ pane_id: 'w1:p1', agent: 'agy', agent_status: 'working' })];
+  herdr.keysOutcome = { ok: false, code: 'agent_not_found', message: 'gone' };
+  await fake.message({ chatId: 'oc_x', content: 'hello there', messageId: 'om_human_1' });
+  const receipt = await waitFor(() => cardsSent(fake).find((c) => c.header.template === 'orange'), 'the receipt card');
+  assert.equal(receipt.header.title.content, `⚠️ [p] ${enText.maybeNotDelivered}`);
+  assert.match(JSON.stringify(receipt.body), /agent_not_found/);
+  await waitFor(() => fake.reactions.length === 1, 'the reaction: the text did reach the queue');
+  assert.deepEqual(emojisOn(fake, 'om_human_1'), ['Get']);
+  await daemon.stop();
+});
+
+test('agy target that is idle: alt+m is pressed all the same (with nothing queued it changes nothing)', PER_TEST, async () => {
+  const { daemon, fake, herdr } = await start();
+  await connected();
+  await request({ type: 'bind', root: '/p', label: 'p', paneId: 'w1:p1', chatId: 'oc_x' });
+  herdr.agents = [agentEntry({ pane_id: 'w1:p1', agent: 'agy', agent_status: 'idle' })];
+  // an idle agy is read before anything is typed into it: here, its prompt box at rest
+  herdr.screens['w1:p1'] = `  done.\n\n${'─'.repeat(60)}\n>\n${'─'.repeat(60)}\nMode:auto | model\n`;
+  await fake.message({ chatId: 'oc_x', content: 'hello there', messageId: 'om_human_1' });
+  await waitFor(() => fake.reactions.length === 1, 'the reaction');
+  assert.deepEqual(herdr.reads, ['w1:p1']);
+  assert.deepEqual(herdr.keys, [{ paneId: 'w1:p1', key: 'alt+m' }]);
+  assert.deepEqual(emojisOn(fake, 'om_human_1'), ['Get']);
+  await daemon.stop();
+});
+
+test('an agent kind named like an object member (constructor) gets no key', PER_TEST, async () => {
+  const { daemon, fake, herdr } = await start();
+  await connected();
+  await request({ type: 'bind', root: '/p', label: 'p', paneId: 'w1:p1', chatId: 'oc_x' });
+  herdr.agents = [agentEntry({ pane_id: 'w1:p1', agent: 'constructor', agent_status: 'working' })];
+  await fake.message({ chatId: 'oc_x', content: 'hello there', messageId: 'om_human_1' });
+  await waitFor(() => fake.reactions.length === 1, 'the reaction');
+  assert.equal(herdr.prompts.length, 1);
+  assert.deepEqual(herdr.keys, []);
+  assert.deepEqual(emojisOn(fake, 'om_human_1'), ['Get']);
+  await daemon.stop();
+});
+
 test('claude target that is working: no key, the message gets the queued reaction instead of Get, and no card', PER_TEST, async () => {
   const { daemon, fake, herdr } = await start();
   await connected();
@@ -3153,6 +3210,155 @@ test('a kimi question: esc, then the redirect is injected and kimi is woken with
   await waitFor(() => herdr.presses.length === 2, 'the wake-up');
   assert.deepEqual(herdr.presses.map((p) => p.keys), [['esc'], ['ctrl+s']]);
   assert.equal(herdr.prompts[0]!.text, `[lark-connector remote] ${msg.promptRedirect}`);
+  await daemon.stop();
+});
+
+test('an agy pane stuck on a permission prompt gets the prompt on its card, and a number from the phone is pressed', PER_TEST, async () => {
+  const { daemon, fake, herdr, setStatus } = await blockedOn(screenSample('agy-bash'), { agent: 'agy' });
+  const card = cardsSent(fake)[1]!;
+  assert.match(String(card.body.elements[1]!.content), /Requesting permission for:/);
+  const orig = herdr.deps.sendKeys;
+  herdr.deps.sendKeys = async (p, k) => {
+    const r = await orig(p, k);
+    setStatus('working');
+    return r;
+  };
+  await fake.message({ chatId: 'oc_x', content: '1', messageId: 'om_h' });
+  await waitFor(() => updatesSent(fake).length === 1, 'the card rewrite');
+  assert.deepEqual(herdr.presses, [{ paneId: 'w1:p1', keys: ['1'] }]);
+  assert.equal(herdr.prompts.length, 0);
+  await daemon.stop();
+});
+
+test('an agy question: esc, then the redirect is injected and agy is given it at once with alt+m', PER_TEST, async () => {
+  const { daemon, herdr, setStatus } = await blockedOn(screenSample('agy-question'), { agent: 'agy', cards: 1 });
+  await waitFor(() => herdr.presses.length === 1, 'the esc');
+  setStatus('working');
+  await waitFor(() => herdr.presses.length === 2, 'the alt+m');
+  assert.deepEqual(herdr.presses.map((p) => p.keys), [['esc'], ['alt+m']]);
+  assert.equal(herdr.prompts[0]!.text, `[lark-connector remote] ${msg.promptRedirect}`);
+  await daemon.stop();
+});
+
+// herdr reports some agy dialogs (the file-write approval of Antigravity CLI 1.5.30) as done, not blocked
+const AGY_AT_REST = `  Created hello.txt.\n\n${'─'.repeat(60)}\n>\n${'─'.repeat(60)}\nMode:default | model\n`;
+
+test('an agy pane herdr reports done while a file-write approval is on screen gets the prompt on its card, and a number is pressed', PER_TEST, async () => {
+  const started = await start({}, 50, { pollMs: 15, blockTiming: FAST_BLOCKS });
+  const { daemon, fake, herdr } = started;
+  await connected();
+  await request({ type: 'bind', root: '/p', label: 'p', paneId: 'w1:p1', chatId: 'oc_x' });
+  await request({ type: 'setAway', root: '/p', away: true, paneId: 'w1:p1', lang: 'en' });
+  herdr.screens['w1:p1'] = screenSample('agy-write');
+  herdr.agents = [agentEntry({ pane_id: 'w1:p1', agent: 'agy', agent_status: 'done' })];
+  const card = await waitFor(() => cardsSent(fake)[1], 'the waiting-for-you card');
+  assert.match(String(card.body.elements[1]!.content), /Allow creation of this file\?/);
+  const orig = herdr.deps.sendKeys;
+  herdr.deps.sendKeys = async (p, k) => {
+    const r = await orig(p, k);
+    herdr.screens['w1:p1'] = AGY_AT_REST;
+    return r;
+  };
+  await fake.message({ chatId: 'oc_x', content: '2', messageId: 'om_h' });
+  await waitFor(() => updatesSent(fake).length === 1, 'the card rewrite');
+  assert.deepEqual(herdr.presses, [{ paneId: 'w1:p1', keys: ['2'] }]);
+  assert.equal(herdr.prompts.length, 0);
+  assert.equal(updatesSent(fake)[0]!.card.header.template, 'green');
+  await daemon.stop();
+});
+
+test('a phone message to an agy pane that herdr reports done on a file-write approval is not typed into it: a receipt, and no Get', PER_TEST, async () => {
+  const started = await start({}, 50, { pollMs: 60_000 });
+  const { daemon, fake, herdr } = started;
+  await connected();
+  await request({ type: 'bind', root: '/p', label: 'p', paneId: 'w1:p1', chatId: 'oc_x' });
+  await request({ type: 'setAway', root: '/p', away: true, paneId: 'w1:p1', lang: 'en' });
+  herdr.screens['w1:p1'] = screenSample('agy-write');
+  herdr.agents = [agentEntry({ pane_id: 'w1:p1', agent: 'agy', agent_status: 'done' })];
+  await fake.message({ chatId: 'oc_x', content: 'status?', messageId: 'om_human_1' });
+  const receipt = await waitFor(() => cardsSent(fake).find((c) => c.header.template === 'orange'), 'the receipt card');
+  assert.ok(JSON.stringify(receipt.body).includes(JSON.stringify(enText.promptAgentBlocked).slice(1, -1)), 'the stuck-on-a-prompt receipt');
+  assert.equal(herdr.prompts.length, 0, 'nothing typed into the dialog');
+  assert.deepEqual(herdr.keys, []);
+  assert.deepEqual(emojisOn(fake, 'om_human_1'), []);
+  await daemon.stop();
+});
+
+test('an open card for an agy dialog herdr calls done is left alone while the screen cannot be read: no rewrite, no second card', PER_TEST, async () => {
+  const started = await start({}, 50, { pollMs: 15, blockTiming: FAST_BLOCKS });
+  const { daemon, fake, herdr } = started;
+  await connected();
+  await request({ type: 'bind', root: '/p', label: 'p', paneId: 'w1:p1', chatId: 'oc_x' });
+  await request({ type: 'setAway', root: '/p', away: true, paneId: 'w1:p1', lang: 'en' });
+  herdr.screens['w1:p1'] = screenSample('agy-write');
+  herdr.agents = [agentEntry({ pane_id: 'w1:p1', agent: 'agy', agent_status: 'done' })];
+  await waitFor(() => cardsSent(fake)[1], 'the waiting-for-you card');
+  herdr.screenFails.add('w1:p1');
+  await sleep(150);
+  assert.equal(updatesSent(fake).length, 0, 'not closed as handled in the terminal');
+  herdr.screenFails.delete('w1:p1');
+  await sleep(150);
+  assert.equal(cardsSent(fake).length, 2, 'still the one card');
+  assert.equal(updatesSent(fake).length, 0);
+  await daemon.stop();
+});
+
+test('a phone message to an agy pane herdr calls done is not sent when its screen cannot be read: a receipt saying so, no Get', PER_TEST, async () => {
+  const started = await start({}, 50, { pollMs: 60_000 });
+  const { daemon, fake, herdr } = started;
+  await connected();
+  await request({ type: 'bind', root: '/p', label: 'p', paneId: 'w1:p1', chatId: 'oc_x' });
+  await request({ type: 'setAway', root: '/p', away: true, paneId: 'w1:p1', lang: 'en' });
+  herdr.screenFails.add('w1:p1');
+  herdr.agents = [agentEntry({ pane_id: 'w1:p1', agent: 'agy', agent_status: 'done' })];
+  await fake.message({ chatId: 'oc_x', content: 'status?', messageId: 'om_human_1' });
+  const receipt = await waitFor(() => cardsSent(fake).find((c) => c.header.template === 'orange'), 'the receipt card');
+  assert.ok(JSON.stringify(receipt.body).includes(JSON.stringify(enText.injectScreenUnreadable).slice(1, -1)));
+  assert.equal(herdr.prompts.length, 0);
+  assert.deepEqual(herdr.keys, []);
+  assert.deepEqual(emojisOn(fake, 'om_human_1'), []);
+  await daemon.stop();
+});
+
+test('with remote mode off, a phone message is not typed into an agy dialog herdr calls done either', PER_TEST, async () => {
+  const started = await start({}, 50, { pollMs: 60_000 });
+  const { daemon, fake, herdr } = started;
+  await connected();
+  await request({ type: 'bind', root: '/p', label: 'p', paneId: 'w1:p1', chatId: 'oc_x' });
+  herdr.screens['w1:p1'] = screenSample('agy-write');
+  herdr.agents = [agentEntry({ pane_id: 'w1:p1', agent: 'agy', agent_status: 'done' })];
+  await fake.message({ chatId: 'oc_x', content: 'status?', messageId: 'om_human_1' });
+  const receipt = await waitFor(() => cardsSent(fake).find((c) => c.header.template === 'orange'), 'the receipt card');
+  assert.ok(JSON.stringify(receipt.body).includes(JSON.stringify(enText.promptAgentBlocked).slice(1, -1)));
+  assert.equal(herdr.prompts.length, 0);
+  assert.deepEqual(emojisOn(fake, 'om_human_1'), []);
+  await daemon.stop();
+});
+
+test('an agy pane on its slash-command menu is idle for real: no card', PER_TEST, async () => {
+  const started = await start({}, 50, { pollMs: 15, blockTiming: FAST_BLOCKS });
+  const { daemon, fake, herdr } = started;
+  await connected();
+  await request({ type: 'bind', root: '/p', label: 'p', paneId: 'w1:p1', chatId: 'oc_x' });
+  await request({ type: 'setAway', root: '/p', away: true, paneId: 'w1:p1', lang: 'en' });
+  herdr.screens['w1:p1'] = screenSample('agy-slash');
+  herdr.agents = [agentEntry({ pane_id: 'w1:p1', agent: 'agy', agent_status: 'idle' })];
+  await waitFor(() => herdr.reads.length >= 3, 'a few polls that read the screen');
+  assert.equal(cardsSent(fake).length, 1, 'only the away-on card');
+  await daemon.stop();
+});
+
+test('a claude pane that herdr reports idle is not read', PER_TEST, async () => {
+  const started = await start({}, 50, { pollMs: 15, blockTiming: FAST_BLOCKS });
+  const { daemon, fake, herdr } = started;
+  await connected();
+  await request({ type: 'bind', root: '/p', label: 'p', paneId: 'w1:p1', chatId: 'oc_x' });
+  await request({ type: 'setAway', root: '/p', away: true, paneId: 'w1:p1', lang: 'en' });
+  herdr.screens['w1:p1'] = screenSample('claude-bash');
+  herdr.agents = [agentEntry({ pane_id: 'w1:p1', agent: 'claude', agent_status: 'idle' })];
+  await sleep(150);
+  assert.deepEqual(herdr.reads, []);
+  assert.equal(cardsSent(fake).length, 1, 'only the away-on card');
   await daemon.stop();
 });
 

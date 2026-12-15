@@ -1,0 +1,13 @@
+Accessing workspace:
+
+/tmp/project
+
+Do you trust the contents of this project?
+
+Antigravity CLI requires permission to read, edit, and execute files here.
+
+> Yes, I trust this folder
+  No, exit
+
+  ↑/↓ Navigate · enter Confirm
+Mode:auto | Gemini 4 Neon (High) | 5h:10%(⏳4h38m) | 7d:49%(⏳7h26m) | Ctx:0%

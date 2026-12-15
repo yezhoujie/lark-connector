@@ -7,6 +7,7 @@ import { createLarkChannel, type CardActionEvent, type LarkChannel, type LarkCha
 import { BindingStore, BindingsFileError, groupName, taskNameProblem, type Binding } from './bindings.js';
 import { askCard, awayCard, checkerName, notifyCard, optionIdOf, receiptCard, statusCard } from './cards.js';
 import { createBlockRelay, isRelayed, statusDetail, type BlockTiming } from './blocks.js';
+import { agyDialogOpen } from './screen.js';
 import { resolveCreds } from './creds.js';
 import { agentList, findPaneForProject, herdrView, promptPane, readScreen, sendKeys, type AgentInfo, type AgentStatus, type HerdrView } from './herdr.js';
 import { isDaemonListening, serve, type Candidate, type Request, type Response } from './ipc.js';
@@ -266,6 +267,17 @@ const QUEUED_KEEP = 20;
 const QUEUED_MAX_AGE_MS = 30 * 60_000;
 /** The reaction that marks a phone message as waiting in a busy claude's queue. */
 const QUEUE_EMOJI = 'StatusInFlight';
+/**
+ * The key that makes a CLI read a prompt that went into its queue, pressed
+ * after every injection: Kimi reads its queue only between turns, and ctrl+s
+ * pulls the text in without interrupting the turn; Antigravity CLI holds
+ * queued text until the whole turn ends, and alt+m hands it over after the
+ * step it is on (with nothing queued, idle or busy, alt+m changes nothing).
+ */
+const WAKE_KEYS = new Map<string, string>([
+  ['kimi', 'ctrl+s'],
+  ['agy', 'alt+m'],
+]);
 /** Transcript bytes read per poll and watched message; a chatty session's backlog is drained over a few polls. */
 const TRANSCRIPT_READ_MAX = 4 * 1024 * 1024;
 
@@ -728,12 +740,36 @@ export async function runDaemon(deps: DaemonDeps = {}): Promise<DaemonHandle> {
   };
 
   /**
+   * herdr's list of agent panes, corrected where it misses an Antigravity CLI
+   * dialog: an agy pane bound to a project in remote mode that herdr calls
+   * idle or done is read, and taken as blocked while a dialog is up on it
+   * (unknown when its screen cannot be read). The poll and the card flow look
+   * through this, so such a dialog gets its card and its answer by number;
+   * the injection makes its own check of the one pane it types into. No
+   * other pane is read here.
+   */
+  const seenAgents = async (): Promise<AgentInfo[]> => {
+    const live = await herdr.agentList();
+    const watched = new Set(bindings.activeAll().flatMap((b) => (b.away && b.paneId ? [b.paneId] : [])));
+    return Promise.all(
+      live.map(async (a): Promise<AgentInfo> => {
+        if (a.agent !== 'agy' || (a.agent_status !== 'idle' && a.agent_status !== 'done') || !watched.has(a.pane_id)) return a;
+        const text = await herdr.readScreen(a.pane_id);
+        // A screen that cannot be read says nothing: unknown, which every flow waits out.
+        if (text === null) return { ...a, agent_status: 'unknown' };
+        return agyDialogOpen(text) ? { ...a, agent_status: 'blocked' } : a;
+      }),
+    );
+  };
+
+  /**
    * Deliver a free-standing phone message into the project's pane. `reactTo`
    * is the human's message: once delivered it gets a "Get" reaction, the one
    * sign on the phone that the terminal has it.
    *
    * What happens after the prompt depends on the CLI in the pane. A kimi
-   * only reads its queue between turns, so it is woken with ctrl+s. A claude
+   * only reads its queue between turns, so it is woken with ctrl+s; an agy
+   * holds it until its turn ends, so it is given the text with alt+m. A claude
    * reads queued text as soon as its current tool call ends; while it is
    * working, the message is marked queued instead of Get, and a reaction the
    * human adds on it sends the text at once (ctrl+enter), which interrupts
@@ -750,6 +786,20 @@ export async function runDaemon(deps: DaemonDeps = {}): Promise<DaemonHandle> {
       }
       const line = `${INJECT_PREFIX}${text}`;
       const agent = live.find((a) => a.pane_id === paneId);
+      // herdr refuses a pane it knows to be blocked; an agy dialog it missed
+      // would take the typed text as key presses (and its Enter as a yes). So
+      // an agy pane herdr calls idle or done is read first, whether or not
+      // remote mode is on, and nothing is typed while a dialog is up or while
+      // the screen cannot be read.
+      if (agent?.agent === 'agy' && (agent.agent_status === 'idle' || agent.agent_status === 'done')) {
+        const screen = await herdr.readScreen(paneId);
+        if (screen === null || agyDialogOpen(screen)) {
+          const code = screen === null ? 'screen_unreadable' : 'agent_blocked';
+          log('inject', { root: b.root, paneId, ok: false, code, by: 'screen' });
+          await receipt(b, screen === null ? t(langOf(b)).injectScreenUnreadable : explainPromptFailure(code, undefined, langOf(b)));
+          return;
+        }
+      }
       const transcript = transcriptToWatch(b, agent);
       const outcome = await herdr.promptPane(paneId, line);
       log('inject', { root: b.root, paneId, ok: outcome.ok, code: outcome.code });
@@ -771,9 +821,9 @@ export async function runDaemon(deps: DaemonDeps = {}): Promise<DaemonHandle> {
   };
 
   /**
-   * The per-CLI step after a prompt was accepted: wake a kimi; mark a busy
-   * claude's message as queued. Returns whether the message got its reaction
-   * here (so the caller does not add Get on top).
+   * The per-CLI step after a prompt was accepted: wake a kimi or an agy; mark
+   * a busy claude's message as queued. Returns whether the message got its
+   * reaction here (so the caller does not add Get on top).
    */
   const afterPrompt = async (
     b: Binding,
@@ -783,9 +833,10 @@ export async function runDaemon(deps: DaemonDeps = {}): Promise<DaemonHandle> {
     reactTo?: string,
     transcript?: Queued['transcript'],
   ): Promise<boolean> => {
-    if (agent?.agent === 'kimi') {
-      const woken = await herdr.sendKeys(paneId, 'ctrl+s');
-      log('inject.wake', { root: b.root, paneId, ok: woken.ok, code: woken.code });
+    const wakeKey = agent ? WAKE_KEYS.get(agent.agent) : undefined;
+    if (wakeKey) {
+      const woken = await herdr.sendKeys(paneId, wakeKey);
+      log('inject.wake', { root: b.root, paneId, key: wakeKey, ok: woken.ok, code: woken.code });
       if (!woken.ok) await receipt(b, fill(t(langOf(b)).wakeFailed, { why: [woken.code, woken.message].filter(Boolean).join(' ') || '?' }), true);
       return false;
     }
@@ -829,7 +880,7 @@ export async function runDaemon(deps: DaemonDeps = {}): Promise<DaemonHandle> {
   // A pane of an away project stuck on a prompt: its card, numbers pressed
   // from the phone, questions sent back to the agent to ask through `ask`.
   const relay = createBlockRelay({
-    herdr,
+    herdr: { agentList: seenAgents, readScreen: (paneId) => herdr.readScreen(paneId), sendKeys: (paneId, keys) => herdr.sendKeys(paneId, keys) },
     channel,
     binding: (root) => bindings.active(root),
     langOf,
@@ -1256,7 +1307,7 @@ export async function runDaemon(deps: DaemonDeps = {}): Promise<DaemonHandle> {
   };
 
   const notConnected = (): Response => ({ ok: false, code: 3, message: fill(msg.notConnected, { error: lastError ?? msg.connecting }) });
-  const agents = herdr.agentList;
+  const agents = seenAgents;
 
   // ---- agent state pushes -------------------------------------------------
   const poll = async (): Promise<void> => {

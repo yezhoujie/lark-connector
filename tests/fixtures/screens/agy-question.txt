@@ -1,0 +1,20 @@
+────────────────────────────────────────────────────────────
+> Before doing anything else, use your built-in tool for asking the user a multiple-choice question: ask me which color I prefer, with options red, green and blue. Do not ask in plain text.
+
+▸ Thought for 3s, 213 tokens
+  User instruction mandates using a specific interface component to query color preferences. Initial inclination is to output the question text directly, but the constraint explicitly forbids plain-text querying in favor of the interactive t...
+
+? Which color do you prefer?
+
+Question
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+Question 1/1: Which color do you prefer?
+
+> 1. red
+  2. green
+  3. blue
+  4. Write-in...
+
+  ↑/↓ Navigate · enter Select · esc Skip
+Mode:default | Gemini 4 Neon (High) | 5h:11%(⏳4h34m) | 7d:49%(⏳7h23m) | Ctx:8%
