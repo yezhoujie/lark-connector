@@ -99,6 +99,8 @@ interface BlockRecord {
   raw: string;
   /** False for a prompt whose options could not be read: numbers are not pressed. */
   replyable: boolean;
+  /** The agent's own question form, pushed because it could not be cancelled: a number gets a receipt saying so. */
+  question: boolean;
   /** A phone reply is being pressed or checked; the poll leaves the record alone meanwhile. */
   busy: boolean;
 }
@@ -108,6 +110,13 @@ type Outcome = { how: 'chosen' | 'chosenNext'; choice: number } | { how: 'termin
 
 const UNKNOWN_LOG_LINES = 5;
 const UNKNOWN_LOG_WIDTH = 120;
+
+/**
+ * Escs after the first for one Antigravity CLI question form, one per further
+ * question page: up to this many more pages are skipped, a longer form falls
+ * back to the card.
+ */
+const AGY_ESC_MAX = 10;
 
 /** Anything herdr positively reports as not waiting on a prompt; `unknown` says nothing either way. */
 const settled = (s: AgentStatus): boolean => s === 'idle' || s === 'working' || s === 'done';
@@ -190,19 +199,27 @@ export function createBlockRelay(deps: BlockRelayDeps): BlockRelay {
    * for it. False when Feishu did not take the card: no record is opened, so
    * the next poll that finds the pane still blocked tries again.
    */
-  const pushCard = async (b: Binding, epoch: number, agent: AgentInfo & { agent: ScreenCli }, raw: string, screen: ParsedScreen, replyable: boolean): Promise<boolean> => {
+  const pushCard = async (
+    b: Binding,
+    epoch: number,
+    agent: AgentInfo & { agent: ScreenCli },
+    raw: string,
+    screen: ParsedScreen,
+    replyable: boolean,
+    question = false,
+  ): Promise<boolean> => {
     const lang = deps.langOf(b);
     const detail = statusDetail(agent, lang);
     let cardId: string;
     try {
-      const sent = await channel.send(b.chatId, { card: statusCard(b.label, detail, lang, { screen, raw }) });
+      const sent = await channel.send(b.chatId, { card: statusCard(b.label, detail, lang, { screen, raw, question }) });
       cardId = sent.messageId;
     } catch (err) {
       log('status.failed', { root: b.root, err: String(err).slice(0, 200) });
       return false;
     }
     deps.onCardSent(cardId, t(lang).statusBlocked);
-    const rec: BlockRecord = { root: b.root, chatId: b.chatId, paneId: agent.pane_id, cli: agent.agent, cardId, detail, screen, raw, replyable, busy: false };
+    const rec: BlockRecord = { root: b.root, chatId: b.chatId, paneId: agent.pane_id, cli: agent.agent, cardId, detail, screen, raw, replyable, question, busy: false };
     // Remote mode may have ended (or the group changed) while the card was on
     // its way: nothing is left to answer it, so it is closed on the spot
     // rather than left waiting forever with a record nobody will clear.
@@ -212,7 +229,7 @@ export function createBlockRelay(deps: BlockRelayDeps): BlockRelay {
       return false;
     }
     records.set(b.root, rec);
-    log('block.opened', { root: b.root, paneId: agent.pane_id, cli: agent.agent, kind: screen.kind, numbered: screen.numbered, options: screen.options.length, cardId, replyable });
+    log('block.opened', { root: b.root, paneId: agent.pane_id, cli: agent.agent, kind: screen.kind, numbered: screen.numbered, options: screen.options.length, cardId, replyable, question });
     if (screen.kind === 'unknown') {
       const tail = raw
         .split('\n')
@@ -232,7 +249,7 @@ export function createBlockRelay(deps: BlockRelayDeps): BlockRelay {
    */
   const present = async (b: Binding, epoch: number, agent: AgentInfo & { agent: ScreenCli }, raw: string, screen: ParsedScreen): Promise<boolean> => {
     if (screen.kind === 'question') {
-      startRedirect(b, agent);
+      startRedirect(b, agent, screen.fingerprint);
       return true;
     }
     return pushCard(b, epoch, agent, raw, screen, screen.kind === 'choice');
@@ -278,7 +295,7 @@ export function createBlockRelay(deps: BlockRelayDeps): BlockRelay {
    * prompt is pushed as a card after all — one that says to go to the
    * computer, since pressing numbers on a question form is not done.
    */
-  const startRedirect = (b: Binding, agent: AgentInfo & { agent: ScreenCli }): void => {
+  const startRedirect = (b: Binding, agent: AgentInfo & { agent: ScreenCli }, fingerprint: string): void => {
     const { root, chatId } = b;
     const epoch = epochOf(root);
     const token = {};
@@ -299,10 +316,23 @@ export function createBlockRelay(deps: BlockRelayDeps): BlockRelay {
         log('block.keys', { root, paneId: agent.pane_id, keys: ['esc'], ok: esc.ok, code: esc.code });
         if (esc.ok) {
           const deadline = Date.now() + timing.escWaitMs;
+          const pressed = new Set([fingerprint]);
           while (Date.now() < deadline) {
             await sleep(Math.min(timing.escPollMs, Math.max(0, deadline - Date.now())));
             if (!alive(root, epoch, chatId)) return;
             if (await redirectIfSettled()) return;
+            // Antigravity CLI's question form skips one question per Esc. A
+            // question page not pressed yet means the last Esc took and the
+            // next question is up: it gets an Esc of its own. A page already
+            // pressed (a slow redraw, or a form sending a page back) gets
+            // nothing more.
+            if (agent.agent !== 'agy' || pressed.size > AGY_ESC_MAX) continue;
+            const seen = await look(agent.pane_id, agent.agent);
+            if (seen.screen.kind !== 'question' || pressed.has(seen.screen.fingerprint)) continue;
+            pressed.add(seen.screen.fingerprint);
+            const next = await herdr.sendKeys(agent.pane_id, ['esc']);
+            log('block.keys', { root, paneId: agent.pane_id, keys: ['esc'], ok: next.ok, code: next.code });
+            if (!next.ok) break;
           }
         }
         if (!alive(root, epoch, chatId)) return;
@@ -314,8 +344,9 @@ export function createBlockRelay(deps: BlockRelayDeps): BlockRelay {
         const seen = await look(agent.pane_id, agent.agent);
         if (!alive(root, epoch, chatId)) return;
         log('block.redirected', { root, paneId: agent.pane_id, cli: agent.agent, outcome: esc.ok ? 'esc-ignored' : 'esc-refused' });
-        const screen = seen.screen.kind === 'question' ? { ...seen.screen, kind: 'unknown' as const } : seen.screen;
-        await pushCard(live, epoch, { ...now, agent: agent.agent }, seen.raw, screen, screen.kind === 'choice');
+        const asked = seen.screen.kind === 'question';
+        const screen = asked ? { ...seen.screen, kind: 'unknown' as const } : seen.screen;
+        await pushCard(live, epoch, { ...now, agent: agent.agent }, seen.raw, screen, screen.kind === 'choice', asked);
       } finally {
         // A later redirect for the same project (after a drop and a new block) keeps its own mark.
         if (redirecting.get(root) === token) redirecting.delete(root);
@@ -454,7 +485,7 @@ export function createBlockRelay(deps: BlockRelayDeps): BlockRelay {
         return true;
       }
       if (!rec.replyable) {
-        await deps.receipt(b, T.promptUnreadable);
+        await deps.receipt(b, rec.question ? T.promptQuestionLocal : T.promptUnreadable);
         return true;
       }
       if (!isNumber) {

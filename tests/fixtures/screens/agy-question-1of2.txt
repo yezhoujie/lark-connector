@@ -1,0 +1,15 @@
+? Which color do you prefer?
+? Which fruit do you prefer?
+
+Question
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+Question 1/2: Which color do you prefer?
+
+> 1. red
+  2. green
+  3. blue
+  4. Write-in...
+
+  ↑/↓ Navigate · → Next · enter Select · esc Skip
+Mode:auto | Gemini 4 Neon (High) | 5h:28%(⏳2h26m) | 7d:54%(⏳5h15m) | Ctx:7%

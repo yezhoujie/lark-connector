@@ -292,6 +292,53 @@ test('an agy question is skipped with esc, no card, and the agent is told to re-
   assert.deepEqual(s.injects, [msg.promptRedirect]);
 });
 
+test('an agy two-question form: each Esc skips one question, so Esc is pressed again on the next page, then the redirect', async () => {
+  const s = setup({ cli: 'agy' });
+  let escs = 0;
+  s.onKeys((keys) => {
+    if (!keys.includes('esc')) return;
+    escs += 1;
+    // the first Esc skips question 1 and shows question 2; the second skips the last one and the form is gone
+    if (escs === 1) s.setScreen(sample('agy-question-2of2'));
+    else s.setStatus('working');
+  });
+  await s.block(sample('agy-question-1of2'));
+  await s.relay.idle();
+  assert.deepEqual(s.herdr.presses, [
+    { paneId: PANE, keys: ['esc'] },
+    { paneId: PANE, keys: ['esc'] },
+  ]);
+  assert.deepEqual(s.injects, [msg.promptRedirect]);
+  assert.equal(s.sentCards().length, 0);
+});
+
+test('an agy question page still on screen after Esc gets no second Esc: the same page is not pressed again', async () => {
+  const s = setup({ cli: 'agy' });
+  await s.block(sample('agy-question-1of2'));
+  await s.relay.idle();
+  assert.deepEqual(s.herdr.presses, [{ paneId: PANE, keys: ['esc'] }]);
+  assert.equal(s.sentCards().length, 1, 'the card after the wait, as before');
+});
+
+test('an agy question form whose pages keep swapping gets one Esc per page, never a second on a page already pressed', async () => {
+  const s = setup({ cli: 'agy' });
+  const pages = [sample('agy-question-2of2'), sample('agy-question-1of2')];
+  let escs = 0;
+  s.onKeys((keys) => {
+    if (!keys.includes('esc')) return;
+    // each Esc brings up the other page, as if the form sent it back
+    s.setScreen(pages[escs % 2] as string);
+    escs += 1;
+  });
+  await s.block(sample('agy-question-1of2'));
+  await s.relay.idle();
+  assert.deepEqual(s.herdr.presses, [
+    { paneId: PANE, keys: ['esc'] },
+    { paneId: PANE, keys: ['esc'] },
+  ]);
+  assert.equal(s.sentCards().length, 1, 'the card after the wait');
+});
+
 test('esc does nothing for the whole wait: falls back to pushing a card, which cannot be answered by number', async () => {
   const s = setup();
   await s.block(sample('claude-ask-single'));
@@ -300,9 +347,9 @@ test('esc does nothing for the whole wait: falls back to pushing a card, which c
   assert.deepEqual(s.injects, []);
   const cards = s.sentCards();
   assert.equal(cards.length, 1);
-  assert.match(noteOf(cards[0]!.card), new RegExp(T.statusHintUnknown));
+  assert.match(noteOf(cards[0]!.card), new RegExp(T.statusHintQuestion));
   assert.equal(await s.relay.onMessage(s.b, '1', 'om_h'), true);
-  assert.deepEqual(s.receipts, [T.promptUnreadable]);
+  assert.deepEqual(s.receipts, [T.promptQuestionLocal]);
   assert.deepEqual(s.herdr.presses.length, 1);
 });
 

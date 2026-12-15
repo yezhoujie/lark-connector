@@ -694,3 +694,17 @@ test('an agy dialog is still up with a status line of several rows under its hin
   assert.ok(text.includes('quota 14%'));
   assert.equal(agyDialogOpen(text), true);
 });
+
+test('each page of an agy two-question form is a question: the first offers Next, the last Submit All', () => {
+  for (const [name, first, hint] of [
+    ['agy-question-1of2', 'red', '↑/↓ Navigate · → Next · enter Select · esc Skip'],
+    ['agy-question-2of2', 'apple', '↑/↓ Navigate · ← Back · enter Submit All · esc Skip'],
+  ] as const) {
+    const p = parseScreen(load(name), 'agy');
+    assert.equal(p.kind, 'question', name);
+    assert.equal(p.options[0]?.label, first, name);
+    assert.equal(p.options.length, 4, name);
+    assert.equal(last(p), hint, name);
+  }
+  assert.notEqual(parseScreen(load('agy-question-1of2'), 'agy').fingerprint, parseScreen(load('agy-question-2of2'), 'agy').fingerprint);
+});

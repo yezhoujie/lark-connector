@@ -136339,6 +136339,7 @@ var init_texts = __esm({
       statusPane: "\u7A97\u683C {pane}",
       statusHintReply: "\u56DE\u590D\u7F16\u53F7\u5373\u53EF\u9009\u62E9\uFF0C\u4F8B\u5982 1",
       statusHintUnknown: "\u8BA4\u4E0D\u51FA\u9009\u9879\uFF0C\u8BF7\u56DE\u7535\u8111\u5904\u7406",
+      statusHintQuestion: "\u8FD9\u662F agent \u81EA\u5E26\u7684\u63D0\u95EE\u6846\uFF0C\u624B\u673A\u4E0A\u4E0D\u80FD\u56DE\u7F16\u53F7\uFF0C\u8BF7\u56DE\u7535\u8111\u5904\u7406",
       statusNumbering: "\u6309\u7F16\u53F7\u56DE\u590D\uFF1A",
       statusOmitted: "\u2026 \u7701\u7565 {n} \u884C\uFF0C\u5B8C\u6574\u5185\u5BB9\u56DE\u7535\u8111\u770B \u2026",
       statusChosen: "\u5DF2\u89E3\u9664 \xB7 \u624B\u673A\u4E0A\u9009\u4E86 {n}",
@@ -136349,6 +136350,7 @@ var init_texts = __esm({
       // replies to a phone message while the terminal sits on a prompt
       promptReplyNumber: "\u7EC8\u7AEF\u6B63\u505C\u5728\u63D0\u793A\u4E0A\uFF0C\u56DE\u590D\u7F16\u53F7\u5373\u53EF\u9009\u62E9\u3002",
       promptUnreadable: "\u8FD9\u4E2A\u63D0\u793A\u8BA4\u4E0D\u51FA\u9009\u9879\uFF0C\u8BF7\u56DE\u7535\u8111\u5904\u7406\u3002",
+      promptQuestionLocal: "\u8FD9\u662F agent \u81EA\u5E26\u7684\u63D0\u95EE\u6846\uFF0C\u624B\u673A\u4E0A\u4E0D\u80FD\u56DE\u7F16\u53F7\uFF0C\u8BF7\u56DE\u7535\u8111\u5904\u7406\u3002",
       promptBusy: "\u4E0A\u4E00\u4E2A\u9009\u62E9\u8FD8\u5728\u5904\u7406\uFF0C\u8BF7\u7A0D\u5019\u3002",
       promptNoSuchOption: "\u6CA1\u6709\u7F16\u53F7 {n}\u3002",
       promptKeysIgnored: "\u6309\u952E\u6CA1\u6709\u751F\u6548\uFF0C\u8BF7\u56DE\u7535\u8111\u5904\u7406\u3002",
@@ -136444,6 +136446,7 @@ var init_texts = __esm({
       statusPane: "pane {pane}",
       statusHintReply: "Reply with a number to choose, e.g. 1",
       statusHintUnknown: "Cannot make out the options; deal with it at the computer",
+      statusHintQuestion: "This is the agent's own question form, which cannot be answered from the phone; deal with it at the computer",
       statusNumbering: "Reply with the number:",
       statusOmitted: "\u2026 {n} lines omitted; see the computer for the full text \u2026",
       statusChosen: "Resolved \xB7 you picked {n} on the phone",
@@ -136453,6 +136456,7 @@ var init_texts = __esm({
       statusClosed: "Closed \xB7 remote mode is off",
       promptReplyNumber: "The terminal is sitting on a prompt; reply with a number to choose.",
       promptUnreadable: "The options of this prompt cannot be made out; deal with it at the computer.",
+      promptQuestionLocal: "This is the agent's own question form, which cannot be answered by number from the phone; deal with it at the computer.",
       promptBusy: "The previous choice is still being handled; please wait.",
       promptNoSuchOption: "There is no option {n}.",
       promptKeysIgnored: "The keys had no effect; deal with it at the computer.",
@@ -137917,7 +137921,7 @@ function statusCard(projectLabel2, detail, lang = "en", view) {
   if (lines.length) elements.push(codeBlock(clipBlock(lines, T)));
   if (state === "open") {
     if (screen.kind === "unknown") {
-      elements.push(note(T.statusHintUnknown));
+      elements.push(note(view.question ? T.statusHintQuestion : T.statusHintUnknown));
     } else {
       if (!screen.numbered) {
         elements.push(md(`**${T.statusNumbering}**
@@ -138186,26 +138190,26 @@ function createBlockRelay(deps) {
     if (records.get(rec.root) === rec) records.delete(rec.root);
     await rewrite(b, rec, outcome);
   };
-  const pushCard = async (b, epoch, agent, raw, screen, replyable) => {
+  const pushCard = async (b, epoch, agent, raw, screen, replyable, question = false) => {
     const lang = deps.langOf(b);
     const detail = statusDetail(agent, lang);
     let cardId;
     try {
-      const sent = await channel.send(b.chatId, { card: statusCard(b.label, detail, lang, { screen, raw }) });
+      const sent = await channel.send(b.chatId, { card: statusCard(b.label, detail, lang, { screen, raw, question }) });
       cardId = sent.messageId;
     } catch (err) {
       log2("status.failed", { root: b.root, err: String(err).slice(0, 200) });
       return false;
     }
     deps.onCardSent(cardId, t(lang).statusBlocked);
-    const rec = { root: b.root, chatId: b.chatId, paneId: agent.pane_id, cli: agent.agent, cardId, detail, screen, raw, replyable, busy: false };
+    const rec = { root: b.root, chatId: b.chatId, paneId: agent.pane_id, cli: agent.agent, cardId, detail, screen, raw, replyable, question, busy: false };
     if (!alive(b.root, epoch, b.chatId)) {
       log2("block.opened", { root: b.root, paneId: agent.pane_id, cardId, dropped: true });
       await rewrite(b, rec, { how: "closed" });
       return false;
     }
     records.set(b.root, rec);
-    log2("block.opened", { root: b.root, paneId: agent.pane_id, cli: agent.agent, kind: screen.kind, numbered: screen.numbered, options: screen.options.length, cardId, replyable });
+    log2("block.opened", { root: b.root, paneId: agent.pane_id, cli: agent.agent, kind: screen.kind, numbered: screen.numbered, options: screen.options.length, cardId, replyable, question });
     if (screen.kind === "unknown") {
       const tail = raw.split("\n").map((l) => l.trimEnd()).filter((l) => l.trim() !== "").slice(-UNKNOWN_LOG_LINES).map((l) => [...l].slice(0, UNKNOWN_LOG_WIDTH).join(""));
       log2("block.unknown", { root: b.root, paneId: agent.pane_id, cli: agent.agent, readable: raw !== "", tail });
@@ -138214,7 +138218,7 @@ function createBlockRelay(deps) {
   };
   const present = async (b, epoch, agent, raw, screen) => {
     if (screen.kind === "question") {
-      startRedirect(b, agent);
+      startRedirect(b, agent, screen.fingerprint);
       return true;
     }
     return pushCard(b, epoch, agent, raw, screen, screen.kind === "choice");
@@ -138234,7 +138238,7 @@ function createBlockRelay(deps) {
     const text = await herdr.readScreen(paneId);
     return { raw: text ?? "", screen: parseScreen(text ?? "", cli), readable: text !== null };
   };
-  const startRedirect = (b, agent) => {
+  const startRedirect = (b, agent, fingerprint) => {
     const { root, chatId } = b;
     const epoch = epochOf(root);
     const token = {};
@@ -138254,10 +138258,18 @@ function createBlockRelay(deps) {
         log2("block.keys", { root, paneId: agent.pane_id, keys: ["esc"], ok: esc.ok, code: esc.code });
         if (esc.ok) {
           const deadline = Date.now() + timing.escWaitMs;
+          const pressed = /* @__PURE__ */ new Set([fingerprint]);
           while (Date.now() < deadline) {
             await sleep2(Math.min(timing.escPollMs, Math.max(0, deadline - Date.now())));
             if (!alive(root, epoch, chatId)) return;
             if (await redirectIfSettled()) return;
+            if (agent.agent !== "agy" || pressed.size > AGY_ESC_MAX) continue;
+            const seen2 = await look(agent.pane_id, agent.agent);
+            if (seen2.screen.kind !== "question" || pressed.has(seen2.screen.fingerprint)) continue;
+            pressed.add(seen2.screen.fingerprint);
+            const next = await herdr.sendKeys(agent.pane_id, ["esc"]);
+            log2("block.keys", { root, paneId: agent.pane_id, keys: ["esc"], ok: next.ok, code: next.code });
+            if (!next.ok) break;
           }
         }
         if (!alive(root, epoch, chatId)) return;
@@ -138268,8 +138280,9 @@ function createBlockRelay(deps) {
         const seen = await look(agent.pane_id, agent.agent);
         if (!alive(root, epoch, chatId)) return;
         log2("block.redirected", { root, paneId: agent.pane_id, cli: agent.agent, outcome: esc.ok ? "esc-ignored" : "esc-refused" });
-        const screen = seen.screen.kind === "question" ? { ...seen.screen, kind: "unknown" } : seen.screen;
-        await pushCard(live, epoch, { ...now, agent: agent.agent }, seen.raw, screen, screen.kind === "choice");
+        const asked = seen.screen.kind === "question";
+        const screen = asked ? { ...seen.screen, kind: "unknown" } : seen.screen;
+        await pushCard(live, epoch, { ...now, agent: agent.agent }, seen.raw, screen, screen.kind === "choice", asked);
       } finally {
         if (redirecting.get(root) === token) redirecting.delete(root);
       }
@@ -138388,7 +138401,7 @@ function createBlockRelay(deps) {
         return true;
       }
       if (!rec.replyable) {
-        await deps.receipt(b, T.promptUnreadable);
+        await deps.receipt(b, rec.question ? T.promptQuestionLocal : T.promptUnreadable);
         return true;
       }
       if (!isNumber) {
@@ -138458,7 +138471,7 @@ function createBlockRelay(deps) {
     }
   };
 }
-var CHOSEN_EMOJI, IGNORED_EMOJI, BLOCK_TIMING, UNKNOWN_LOG_LINES, UNKNOWN_LOG_WIDTH, settled;
+var CHOSEN_EMOJI, IGNORED_EMOJI, BLOCK_TIMING, UNKNOWN_LOG_LINES, UNKNOWN_LOG_WIDTH, AGY_ESC_MAX, settled;
 var init_blocks = __esm({
   "src/blocks.ts"() {
     "use strict";
@@ -138470,6 +138483,7 @@ var init_blocks = __esm({
     BLOCK_TIMING = { verifyAtMs: [1e3, 2500, 5e3], escWaitMs: 2e4, escPollMs: 1e3 };
     UNKNOWN_LOG_LINES = 5;
     UNKNOWN_LOG_WIDTH = 120;
+    AGY_ESC_MAX = 10;
     settled = (s) => s === "idle" || s === "working" || s === "done";
   }
 });
